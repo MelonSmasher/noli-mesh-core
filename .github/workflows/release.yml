@@ -1,0 +1,161 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  identity:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+      - run: |
+          python3 -c 'import os,sys; sys.path.insert(0,"scripts/release"); from build import TAG; assert TAG.fullmatch(os.environ["GITHUB_REF_NAME"]), "Not a semver release tag"'
+  verify:
+    needs: identity
+    uses: ./.github/workflows/ci.yml
+  vpn:
+    needs: identity
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash scripts/smoke/vpn-mtu-release.sh
+  build:
+    needs: [verify, vpn]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+            go: 1.27.1
+          - target: darwin-amd64
+            runner: macos-15-intel
+            go: 1.26.9
+          - target: linux-amd64
+            runner: ubuntu-22.04
+            go: 1.27.1
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+            go: 1.27.1
+          - target: windows-amd64
+            runner: ubuntu-22.04
+            go: 1.27.1
+          - target: ios
+            runner: macos-15
+            go: 1.27.1
+          - target: android
+            runner: ubuntu-22.04
+            go: 1.27.1
+    runs-on: ${{ matrix.runner }}
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/build/android-sdk
+      ANDROID_NDK: ${{ github.workspace }}/build/android-sdk/ndk/30.0.16248370
+      ZIPALIGN: ${{ github.workspace }}/build/android-sdk/build-tools/36.0.0/zipalign
+      DOWNLOADS: ${{ github.workspace }}/.android-downloads
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+      - if: matrix.target == 'android'
+        run: |
+          bash scripts/mobile/install-android-tools.sh
+          bash scripts/mobile/check-16k-controls.sh
+      - if: matrix.target == 'ios' || matrix.target == 'android'
+        run: python3 scripts/release/build_mobile.py ${{ matrix.target }} --release
+      - if: matrix.target != 'ios' && matrix.target != 'android'
+        run: python3 scripts/release/build.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          retention-days: 7
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - run: python3 scripts/release/publish.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+  desktop-smoke:
+    needs: publish
+    strategy:
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+          - target: darwin-amd64
+            runner: macos-15-intel
+          - target: linux-amd64
+            runner: ubuntu-22.04
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+          - target: windows-amd64
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+      - if: runner.os != 'Windows'
+        run: python scripts/release/smoke.py ${{ matrix.target }}
+      - if: runner.os == 'Windows'
+        run: ./scripts/release/windows-smoke.ps1 ${{ matrix.target }}
+  mobile-smoke:
+    needs: publish
+    strategy:
+      matrix:
+        include:
+          - platform: ios
+            runner: macos-15
+            link: --link-check
+          - platform: android
+            runner: ubuntu-22.04
+            link: ''
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+      - shell: bash
+        run: |
+          python3 scripts/release/mobile_consumer.py pin "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" 1 --platform ${{ matrix.platform }} --cache build/release-cache > build-mobile.lock.json
+          python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json ${{ matrix.platform }} build/release/${{ matrix.platform }} --cache build/release-cache ${{ matrix.link }}
