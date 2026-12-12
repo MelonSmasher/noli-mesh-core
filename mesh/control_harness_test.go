@@ -22,16 +22,57 @@ const (
 	maxControlRequests = 64
 	maxControlTunnels  = 64
 	maxControlContexts = 64
+	maxControlWaits    = 8
+	maxStatusWait      = 25 * time.Second
 )
 
 type controlRequest struct {
-	Op           string `json:"op"`
-	PeerID       string `json:"peer_id,omitempty"`
-	RequestID    string `json:"request_id,omitempty"`
-	ControllerID string `json:"controller_id,omitempty"`
-	InstanceID   string `json:"instance_id,omitempty"`
-	Role         string `json:"role,omitempty"`
-	Payload json.RawMessage `json:"payload,omitempty"`
+	Op           string          `json:"op"`
+	PeerID       string          `json:"peer_id,omitempty"`
+	RequestID    string          `json:"request_id,omitempty"`
+	ControllerID string          `json:"controller_id,omitempty"`
+	InstanceID   string          `json:"instance_id,omitempty"`
+	Role         string          `json:"role,omitempty"`
+	AfterSeq     *uint64         `json:"after_seq,omitempty"`
+	TimeoutMS    *int64          `json:"timeout_ms,omitempty"`
+	Payload      json.RawMessage `json:"payload,omitempty"`
+}
+
+func validControlRequest(req controlRequest) bool {
+	if req.Role != "" && req.Op != "pair_approve" {
+		return false
+	}
+	if (req.AfterSeq != nil || req.TimeoutMS != nil) && req.Op != "status_wait" {
+		return false
+	}
+	return req.TimeoutMS == nil || *req.TimeoutMS >= 0
+}
+
+type statusWaitReply struct {
+	Seq    uint64  `json:"seq"`
+	Status *Status `json:"status"`
+}
+
+func (h *Node) statusWait(reader *bufio.Reader, req controlRequest) (statusWaitReply, error) {
+	var after uint64
+	if req.AfterSeq != nil {
+		after = *req.AfterSeq
+	}
+	timeout := maxStatusWait
+	if req.TimeoutMS != nil && *req.TimeoutMS < maxStatusWait.Milliseconds() {
+		timeout = time.Duration(*req.TimeoutMS) * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	go func() { reader.ReadByte(); cancel() }()
+	status, seq, err := h.WaitStatus(ctx, after)
+	if err == nil {
+		return statusWaitReply{Seq: seq, Status: &status}, nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return statusWaitReply{Seq: after}, nil
+	}
+	return statusWaitReply{}, err
 }
 
 func listenControl(path string) (*net.UnixListener, error) {
@@ -69,6 +110,7 @@ func (h *Node) serveControl(listener net.Listener) error {
 	requests := make(chan struct{}, maxControlRequests)
 	tunnels := make(chan struct{}, maxControlTunnels)
 	contexts := make(chan struct{}, maxControlContexts)
+	waits := make(chan struct{}, maxControlWaits)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -76,7 +118,7 @@ func (h *Node) serveControl(listener net.Listener) error {
 		}
 		select {
 		case requests <- struct{}{}:
-			go h.controlConn(conn, requests, tunnels, contexts)
+			go h.controlConn(conn, requests, tunnels, contexts, waits)
 		default:
 			conn.Close()
 		}
@@ -106,7 +148,7 @@ func controlReply(conn net.Conn, value any, err error) error {
 	return writeErr
 }
 
-func (h *Node) controlConn(conn net.Conn, requests, tunnels, contexts chan struct{}) {
+func (h *Node) controlConn(conn net.Conn, requests, tunnels, contexts, waits chan struct{}) {
 	defer func() {
 		if requests != nil {
 			<-requests
@@ -123,7 +165,7 @@ func (h *Node) controlConn(conn net.Conn, requests, tunnels, contexts chan struc
 	var req controlRequest
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || (req.Role != "" && req.Op != "pair_approve") {
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || !validControlRequest(req) {
 		controlReply(conn, nil, errors.New("invalid control request"))
 		return
 	}
@@ -132,6 +174,20 @@ func (h *Node) controlConn(conn net.Conn, requests, tunnels, contexts chan struc
 	switch req.Op {
 	case "status":
 		value = h.status()
+	case "status_wait":
+		select {
+		case waits <- struct{}{}:
+			defer func() { <-waits }()
+		default:
+			controlReply(conn, nil, errors.New("active status wait limit reached"))
+			return
+		}
+		<-requests
+		requests = nil
+		value, err = h.statusWait(reader, req)
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 	case "login":
 		err = h.enable(true)
 		if err == nil {

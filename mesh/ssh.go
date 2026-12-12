@@ -111,6 +111,9 @@ func (h *Node) sshInfo(instanceID string) (SSHInfo, error) {
 	if response.StatusCode == http.StatusForbidden {
 		return info, ErrDenied
 	}
+	if response.StatusCode == sshRoleRefusal {
+		return info, ErrSSHNotGranted
+	}
 	if response.StatusCode != http.StatusOK {
 		return info, errors.New("SSH information is unavailable on the peer")
 	}

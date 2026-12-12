@@ -16,13 +16,23 @@ func (h *Node) incomingSSHAllowed(r *networkRun, spki []byte) bool {
 	return h.sshRefusal(r, spki) == 0
 }
 
+// sshRoleRefusal answers SSH routes for a grant whose role excludes SSH
+// (RoleControlNoSSH). It is not 403: controllers map 403 to ErrDenied ("pair
+// again"), while this grant stays valid for RPC. Controllers report
+// ErrSSHNotGranted.
+const sshRoleRefusal = http.StatusConflict
+
 // sshRefusal is the status an SSH route answers before any host check: 403
 // only when this key holds no grant (controllers report ErrDenied and stop
-// retrying), 503 when the run ended or the node is not online, 0 otherwise.
+// retrying), sshRoleRefusal when its grant's role excludes SSH, 503 when the
+// run ended or the node is not online, 0 otherwise.
 func (h *Node) sshRefusal(r *networkRun, spki []byte) int {
 	grant, ok := h.disk.Incoming[fingerprint(spki)]
 	if !ok || !bytes.Equal(grant.SPKI, spki) {
 		return http.StatusForbidden
+	}
+	if grant.Role == RoleControlNoSSH {
+		return sshRoleRefusal
 	}
 	if h.run != r || !h.disk.Enabled || h.state != "online" {
 		return http.StatusServiceUnavailable
@@ -37,6 +47,8 @@ func refuseSSH(w http.ResponseWriter, refusal int) bool {
 		return false
 	case http.StatusForbidden:
 		http.Error(w, "incoming application grant required", refusal)
+	case sshRoleRefusal:
+		http.Error(w, "this controller's role does not include SSH", refusal)
 	default:
 		http.Error(w, "offline", refusal)
 	}

@@ -82,7 +82,7 @@ func TestApprovalRequiresAClosedRole(t *testing.T) {
 	a := startNode(t, network, "controller", "", "")
 	b := startNode(t, network, "server", "", "")
 	p := beginPair(t, a, b)
-	for _, role := range []string{"legacy", "admin", "Control", " control"} {
+	for _, role := range []string{"legacy", "admin", "Control", " control", "control_no_ssh ", "Control_No_SSH", "no_ssh"} {
 		if err := controlCall(t, b, controlRequest{Op: "pair_approve", RequestID: p.RequestID, Role: role}, nil); err == nil {
 			t.Fatalf("approval with role %q accepted", role)
 		}
@@ -137,4 +137,47 @@ func TestGrantBindingValidation(t *testing.T) {
 		}
 	}
 	if _, err := decodeState(stateJSON); err != nil { t.Fatal("well-formed grant binding refused", err) }
+}
+
+// A chat-only grant (RoleControlNoSSH) is approved, persisted and reported like
+// any other role. Its SSH routes refuse it with sshRoleRefusal, which the
+// controller reports as ErrSSHNotGranted, never as ErrDenied ("pair again").
+// A control grant gets no such refusal.
+func TestChatOnlyRoleRefusesSSHOnly(t *testing.T) {
+	network := newNetwork()
+	a := startNode(t, network, "controller", "", "")
+	b := startNode(t, network, "server", "", "")
+	chat := pairWithRole(t, a, b, RoleControlNoSSH)
+	assertGrant(t, b, chat.RequestID, RoleControlNoSSH)
+	b.close()
+	b = startNode(t, network, "server", b.dir, "")
+	assertGrant(t, b, chat.RequestID, RoleControlNoSSH)
+	await(t, func() bool {
+		r, err := a.Node.currentRun()
+		return err == nil && a.Node.discover(r) == nil && len(a.Node.status().Servers) == 1
+	})
+
+	for _, op := range []string{"ssh_info", "ssh_dial"} {
+		var err error
+		await(t, func() bool {
+			err = controlCall(t, a, controlRequest{Op: op, InstanceID: b.Node.id}, nil)
+			return err != nil && err.Error() != "peer did not open the SSH connection or is offline" &&
+				err.Error() != "SSH information unavailable"
+		})
+		if err.Error() != ErrSSHNotGranted.Error() {
+			t.Fatalf("%s for a chat-only grant: %v", op, err)
+		}
+	}
+	if _, err := a.Node.SSHInfo(b.Node.id); !errors.Is(err, ErrSSHNotGranted) {
+		t.Fatal("SSHInfo for a chat-only grant", err)
+	}
+	if _, err := a.Node.DialSSH(b.Node.id); !errors.Is(err, ErrSSHNotGranted) {
+		t.Fatal("DialSSH for a chat-only grant", err)
+	}
+
+	control := pairWithRole(t, a, b, RoleControl)
+	assertGrant(t, b, control.RequestID, RoleControl)
+	if _, err := a.Node.SSHInfo(b.Node.id); errors.Is(err, ErrSSHNotGranted) || errors.Is(err, ErrDenied) {
+		t.Fatal("SSHInfo for a control grant refused by role", err)
+	}
 }

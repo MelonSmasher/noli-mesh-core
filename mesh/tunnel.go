@@ -112,8 +112,9 @@ func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Everything but a 403: offline, stopping, busy, a dropped answer or a
-	// pairing that changed during the request. Retrying later may succeed.
+	// Everything but a 403, a 501 or a role refusal: offline, stopping, busy, a
+	// dropped answer or a pairing that changed during the request. Retrying
+	// later may succeed.
 	fail := func() (net.Conn, error) {
 		conn.Close()
 		h.untrack(conn)
@@ -123,9 +124,12 @@ func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
 		return nil, errors.New("peer did not open the RPC connection or is offline")
 	}
 	response, reader, err := request(conn, "CONNECT", path, nil)
-	if err == nil && response.StatusCode == http.StatusNotImplemented && path == "/v1/ssh" {
+	if err == nil && path == "/v1/ssh" && (response.StatusCode == http.StatusNotImplemented || response.StatusCode == sshRoleRefusal) {
 		conn.Close()
 		h.untrack(conn)
+		if response.StatusCode == sshRoleRefusal {
+			return nil, ErrSSHNotGranted
+		}
 		return nil, ErrSSHUnsupported
 	}
 	// The answer arrived over TLS to the pinned server key, so a 403 is the

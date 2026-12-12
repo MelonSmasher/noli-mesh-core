@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0-rc.1
+
+Prerelease for the Noli T3 port's Mesh milestone (M2).
+
+- Desktop IPC `status_wait` (`after_seq`, `timeout_ms` capped at 25000 ms) returns `{seq, status}` as soon as the status changes, with `status: null` on timeout. Built on `Node.WaitStatus`; waits use their own pool of 8 permits, release the request permit, and are cancelled when the client closes. `after_seq` and `timeout_ms` are refused on other ops.
+- Controller role `control_no_ssh` ("chat only"). SSH routes answer such a grant `409 Conflict`, never 403; controllers report the new `ErrSSHNotGranted` from `DialSSH`, `SSHInfo`, `ssh_dial` and `ssh_info`. `control` and `control_fleet_sync` are unchanged.
+- Release contracts `desktop_ipc: 2` and `state: 2`; `mesh_wire` and `mobile_c_abi` stay 1. The state document stays `version: 1`, and 0.1.0 refuses state holding a `control_no_ssh` grant as unreadable.
+
 ## 0.1.0
 
 Initial public release of Noli Mesh Core on GitHub.
