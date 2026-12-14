@@ -213,8 +213,14 @@ func (h *Node) discoveryLoop(r *networkRun) {
 		if followingUp {
 			// Strangers were probed by the pass at online; only missing servers are left.
 			h.probeMissingPaired(r)
-		} else {
-			h.discover(r)
+		} else if err := h.discover(r); !errors.Is(err, ErrOffline) {
+			// A run that came online after the drain above but before that pass began was
+			// covered by it: follow up instead of running another full pass.
+			select {
+			case <-r.online:
+				next = 0
+			default:
+			}
 		}
 		var followUp <-chan time.Time
 		if next < len(discoveryFollowUps) && h.pairedServerMissing(r) {

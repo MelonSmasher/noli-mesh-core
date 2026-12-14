@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.6
+
+- A run that comes online just as a discovery pass begins no longer gets a second full pass straight after it: the pass already covered it, so only the follow-ups for missing paired servers run. Found by the late-network-map test on the macOS release runner.
+- 0.2.0-rc.4 and 0.2.0-rc.5 were tagged but never published; this release carries their changes, listed below.
+- Contracts are unchanged from 0.2.0-rc.2.
+
 ## 0.2.0-rc.5
 
 - A discovery pass no longer lists a paired server offline when a probe found it online after the pass read the network map. A pass that started just before the server joined the network map, and was held open by slow probes while a follow-up probe reached the server, used to mark it offline again at its end until the next pass.
