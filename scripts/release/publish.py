@@ -25,7 +25,7 @@ import mobile
 
 
 # Desktop archives contain no mobile library, so their mobile_c_abi is null.
-DESKTOP_CONTRACTS = {"desktop_ipc": 2, "mesh_wire": 1, "state": 2, "mobile_c_abi": None}
+DESKTOP_CONTRACTS = {"desktop_ipc": 3, "mesh_wire": 1, "state": 2, "mobile_c_abi": None}
 DRY_RUN_VERSION = mobile.DRY_RUN_VERSION
 RELEASE_DESCRIPTION = ("Desktop helpers (" + ", ".join(TARGETS) + "; minimum macOS "
                        + ", ".join(target + " " + minimum for target, minimum in MACOS_MINIMUM.items())
@@ -39,7 +39,7 @@ RELEASE_DESCRIPTION = ("Desktop helpers (" + ", ".join(TARGETS) + "; minimum mac
 
 
 def release_contracts(abi):
-    return {"desktop_ipc": 2, "mesh_wire": 1, "state": 2, "mobile_c_abi": abi}
+    return {"desktop_ipc": 3, "mesh_wire": 1, "state": 2, "mobile_c_abi": abi}
 
 
 TAG_PATTERN = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?')

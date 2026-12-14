@@ -99,7 +99,7 @@ func TestSSHExecLifecycle(t *testing.T) {
 	if !ok || exit.ExitStatus() != 23 || output.String() != "stdin reached EOF\nC" || errors.String() != "separate stderr" {
 		t.Fatalf("exec/EOF/status mismatch: %v stdout=%q stderr=%q", err, output.String(), errors.String())
 	}
-	for _, operation := range []string{"revoke", "forget", "disconnect", "close-channel"} {
+	for _, operation := range []string{"revoke", "set_role", "forget", "disconnect", "close-channel"} {
 		t.Run(operation, func(t *testing.T) {
 			a, b := sshTestNodes(t)
 			client := sshTestClient(t, a, b)
@@ -127,6 +127,8 @@ func TestSSHExecLifecycle(t *testing.T) {
 			switch operation {
 			case "revoke":
 				mustControl(t, b, controlRequest{Op: "revoke", ControllerID: a.Node.id}, nil)
+			case "set_role":
+				mustControl(t, b, controlRequest{Op: "set_role", ControllerID: a.Node.id, Role: RoleControlNoSSH}, nil)
 			case "forget":
 				mustControl(t, a, controlRequest{Op: "forget", InstanceID: b.Node.id}, nil)
 			case "disconnect":

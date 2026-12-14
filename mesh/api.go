@@ -37,9 +37,9 @@ var (
 	ErrPairingLimit     = errors.New("too many pairing requests; wait for expiry")
 	ErrServerNotReady   = errors.New("paired server is not reachable yet")
 	ErrPairingNotActive = errors.New("pairing request is not active")
-	// ErrInvalidRole: approval needs a controller role from the closed set
-	// RoleControl, RoleControlFleetSync, RoleControlNoSSH.
-	ErrInvalidRole = errors.New("approval needs controller role control, control_fleet_sync or control_no_ssh")
+	// ErrInvalidRole: approval and SetRole need a controller role from the
+	// closed set RoleControl, RoleControlFleetSync, RoleControlNoSSH.
+	ErrInvalidRole = errors.New("controller role must be control, control_fleet_sync or control_no_ssh")
 	// ErrSuspendIncomplete: the embedded node did not stop within Suspend's
 	// deadline. It keeps stopping; the next Resume, Enable, Logout or Close
 	// waits for it.
@@ -117,6 +117,11 @@ func (h *Node) DecidePair(requestID, decision string) error {
 func (h *Node) ApprovePair(requestID, role string) error {
 	return h.decidePair(requestID, "approve", role)
 }
+
+// SetRole changes an existing incoming grant's role (RoleControl,
+// RoleControlFleetSync or RoleControlNoSSH) without pairing again. The
+// controller's live connections close, so the new role applies at once.
+func (h *Node) SetRole(id, role string) error            { return h.setRole(id, role) }
 func (h *Node) Revoke(id string) error                   { return h.revoke(id) }
 func (h *Node) Forget(id string) error                   { return h.forget(id) }
 func (h *Node) Dial(instanceID string) (net.Conn, error) { return h.dialTunnel(instanceID) }

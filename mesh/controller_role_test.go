@@ -181,3 +181,48 @@ func TestChatOnlyRoleRefusesSSHOnly(t *testing.T) {
 		t.Fatal("SSHInfo for a control grant refused by role", err)
 	}
 }
+
+// set_role changes a grant's role in place: request ID and generation stay, the
+// new role persists and governs SSH at once, and only a host's own grant with
+// a role from the closed set can be changed: a controller never raises its own.
+func TestSetRoleChangesTheGrantInPlace(t *testing.T) {
+	network := newNetwork()
+	a := startNode(t, network, "controller", "", "")
+	b := startNode(t, network, "server", "", "")
+	p := pairWithRole(t, a, b, RoleControlNoSSH)
+	generation := assertGrant(t, b, p.RequestID, RoleControlNoSSH).Generation
+	await(t, func() bool {
+		r, err := a.Node.currentRun()
+		return err == nil && a.Node.discover(r) == nil && len(a.Node.status().Servers) == 1
+	})
+	if _, err := a.Node.SSHInfo(b.Node.id); !errors.Is(err, ErrSSHNotGranted) {
+		t.Fatal("SSHInfo for a chat-only grant", err)
+	}
+
+	for _, role := range []string{"", "legacy", "Control", RoleControl + " "} {
+		if controlCall(t, b, controlRequest{Op: "set_role", ControllerID: a.Node.id, Role: role}, nil) == nil {
+			t.Fatalf("set_role with role %q accepted", role)
+		}
+	}
+	if controlCall(t, b, controlRequest{Op: "set_role", ControllerID: b.Node.id, Role: RoleControl}, nil) == nil {
+		t.Fatal("set_role accepted a controller without a grant")
+	}
+	if a.Node.SetRole(b.Node.id, RoleControl) == nil {
+		t.Fatal("the controller changed its own grant on the server")
+	}
+	assertGrant(t, b, p.RequestID, RoleControlNoSSH)
+
+	mustControl(t, b, controlRequest{Op: "set_role", ControllerID: a.Node.id, Role: RoleControl}, nil)
+	if assertGrant(t, b, p.RequestID, RoleControl).Generation != generation {
+		t.Fatal("set_role changed the grant generation")
+	}
+	if _, err := a.Node.SSHInfo(b.Node.id); errors.Is(err, ErrSSHNotGranted) || errors.Is(err, ErrDenied) {
+		t.Fatal("SSHInfo after raising to control refused by role", err)
+	}
+	mustControl(t, b, controlRequest{Op: "set_role", ControllerID: a.Node.id, Role: RoleControl}, nil)
+
+	mustControl(t, b, controlRequest{Op: "set_role", ControllerID: a.Node.id, Role: RoleControlFleetSync}, nil)
+	b.close()
+	b = startNode(t, network, "server", b.dir, "")
+	assertGrant(t, b, p.RequestID, RoleControlFleetSync)
+}

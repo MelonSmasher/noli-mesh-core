@@ -312,8 +312,9 @@ func echoIngress(t *testing.T) (string, <-chan string) {
 				var preface struct {
 					Version      int    `json:"version"`
 					ControllerID string `json:"controller_id"`
+					Role         string `json:"role"`
 				}
-				if readJSON(reader, &preface) != nil || preface.Version != 1 {
+				if readJSON(reader, &preface) != nil || preface.Version != 1 || !approvableRole(preface.Role) {
 					return
 				}
 				controllers <- preface.ControllerID

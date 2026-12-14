@@ -30,8 +30,9 @@ type controlRequest struct {
 	RequestID    string `json:"request_id,omitempty"`
 	ControllerID string `json:"controller_id,omitempty"`
 	InstanceID   string `json:"instance_id,omitempty"`
-	// Role is the host's choice for pair_approve and is refused on any other
-	// op. An omitted role defaults to mesh.RoleControl.
+	// Role is the host's choice for pair_approve and set_role and is refused
+	// on any other op. An omitted role defaults to mesh.RoleControl for
+	// pair_approve; set_role requires one.
 	Role string `json:"role,omitempty"`
 	// AfterSeq and TimeoutMS are status_wait's and refused on any other op.
 	// An omitted after_seq is 0 (the current status at once); an omitted or
@@ -43,7 +44,7 @@ type controlRequest struct {
 
 // validControlRequest refuses fields that belong to another op.
 func validControlRequest(req controlRequest) bool {
-	if req.Role != "" && req.Op != "pair_approve" {
+	if req.Role != "" && req.Op != "pair_approve" && req.Op != "set_role" {
 		return false
 	}
 	if (req.AfterSeq != nil || req.TimeoutMS != nil) && req.Op != "status_wait" {
@@ -194,6 +195,8 @@ func controlConn(h *mesh.Node, conn net.Conn, requests, tunnels, contexts, waits
 		err = h.ApprovePair(req.RequestID, role)
 	case "pair_reject":
 		err = h.DecidePair(req.RequestID, "reject")
+	case "set_role":
+		err = h.SetRole(req.ControllerID, req.Role)
 	case "revoke":
 		err = h.Revoke(req.ControllerID)
 	case "forget":

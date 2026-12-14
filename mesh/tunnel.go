@@ -73,10 +73,13 @@ func (h *Node) acceptTunnel(r *networkRun, w http.ResponseWriter, req *http.Requ
 		h.mu.Unlock()
 	}()
 	ingress.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	// Role is the grant's role at registration. set_role closes every
+	// registered connection, so a live connection's role is always current.
 	preface := struct {
 		Version      int    `json:"version"`
 		ControllerID string `json:"controller_id"`
-	}{1, id}
+		Role         string `json:"role"`
+	}{1, id, current.Role}
 	if writeJSON(ingress, preface) != nil {
 		return
 	}
@@ -243,6 +246,39 @@ func (h *Node) revoke(id string) error {
 			p.view.State, p.view.Code = "rejected", ""
 			p.conn.Close()
 		}
+	}
+	return err
+}
+
+// setRole changes an incoming grant's role in place. The grant keeps its key,
+// request and generation. Live connections close so the controller reconnects
+// under the new role; setting the current role changes nothing.
+func (h *Node) setRole(id, role string) error {
+	if h.controller {
+		return ErrControllerOnly
+	}
+	if !approvableRole(role) {
+		return ErrInvalidRole
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old, exists := h.disk.Incoming[id]
+	if !exists {
+		return errors.New("incoming controller not found")
+	}
+	if old.Role == role {
+		return nil
+	}
+	grant := old
+	grant.Role = role
+	h.disk.Incoming[id] = grant
+	err := h.store.save(h.disk)
+	if err != nil && !stateSaveCommitted(err) {
+		h.disk.Incoming[id] = old
+		return err
+	}
+	for conn := range h.inbound[id] {
+		conn.Close()
 	}
 	return err
 }

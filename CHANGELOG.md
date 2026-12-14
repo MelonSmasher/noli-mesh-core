@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.2
+
+- Desktop IPC `set_role` (`controller_id`, `role`) changes an existing incoming grant's role without pairing again. The grant keeps its request ID and generation, the new role is saved, and the controller's live connections (tunnels and SSH sessions) close so it applies at once. Setting the current role changes nothing. `role` is required and must be from the closed set; only the host holding the grant can change it. `Node.SetRole` is the Go API.
+- The RPC ingress preface also carries the grant's `role`, read under the same lock as `set_role`, so the host can bound each live connection by its current role. Hosts that ignore unknown preface fields are unaffected.
+- Release contract `desktop_ipc: 3`. An older helper refuses `set_role` as an invalid request.
+
 ## 0.2.0-rc.1
 
 Prerelease for the Noli T3 port's Mesh milestone (M2).

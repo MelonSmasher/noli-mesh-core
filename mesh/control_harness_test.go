@@ -39,7 +39,7 @@ type controlRequest struct {
 }
 
 func validControlRequest(req controlRequest) bool {
-	if req.Role != "" && req.Op != "pair_approve" {
+	if req.Role != "" && req.Op != "pair_approve" && req.Op != "set_role" {
 		return false
 	}
 	if (req.AfterSeq != nil || req.TimeoutMS != nil) && req.Op != "status_wait" {
@@ -218,6 +218,8 @@ func (h *Node) controlConn(conn net.Conn, requests, tunnels, contexts, waits cha
 		err = h.decidePair(req.RequestID, "approve", role)
 	case "pair_reject":
 		err = h.decidePair(req.RequestID, "reject", "")
+	case "set_role":
+		err = h.setRole(req.ControllerID, req.Role)
 	case "revoke":
 		err = h.revoke(req.ControllerID)
 	case "forget":

@@ -52,9 +52,9 @@ WINDOWS_MINIMUM = {"windows-amd64": "10.0"}
 PE_MACHINE = {"amd64": 0x8664}
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z')
 NOTICE = re.compile(r"^(licen[cs]e|copying|copyright|notice|authors)([._-].*)?$", re.I)
-# desktop_ipc 2 and state 2 (0.2.0): the status_wait op and the control_no_ssh
-# controller role, which an older core cannot read from state.
-CONTRACTS = {"desktop_ipc": 2, "mesh_wire": 1, "state": 2, "mobile_c_abi": None}
+# desktop_ipc 3 and state 2 (0.2.0): the status_wait and set_role ops and the
+# control_no_ssh controller role, which an older core cannot read from state.
+CONTRACTS = {"desktop_ipc": 3, "mesh_wire": 1, "state": 2, "mobile_c_abi": None}
 
 
 class ReleaseError(Exception):
