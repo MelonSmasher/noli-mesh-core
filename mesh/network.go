@@ -192,17 +192,64 @@ func (h *Node) serveMesh(r *networkRun, w http.ResponseWriter, req *http.Request
 	}
 }
 
+// discoveryFollowUps space the passes after a run comes online while a paired
+// server is still not listed online: a node reports online once it reaches
+// control, which can precede a server's arrival in the network map.
+var discoveryFollowUps = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+
 func (h *Node) discoveryLoop(r *networkRun) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	// No follow-ups until the run comes online, and none after the periodic passes.
+	next := len(discoveryFollowUps)
+	followingUp := false
 	for {
-		h.discover(r)
+		// A run that came online before this pass is covered by it.
+		select {
+		case <-r.online:
+			next, followingUp = 0, false
+		default:
+		}
+		if followingUp {
+			// Strangers were probed by the pass at online; only missing servers are left.
+			h.probeMissingPaired(r)
+		} else {
+			h.discover(r)
+		}
+		var followUp <-chan time.Time
+		if next < len(discoveryFollowUps) && h.pairedServerMissing(r) {
+			followUp = time.After(discoveryFollowUps[next])
+			next++
+		} else {
+			next = len(discoveryFollowUps)
+		}
 		select {
 		case <-r.ctx.Done():
 			return
 		case <-ticker.C:
+			next, followingUp = len(discoveryFollowUps), false
+		case <-r.online:
+			next, followingUp = 0, false
+		case <-followUp:
+			followingUp = true
 		}
 	}
+}
+
+// pairedServerMissing reports whether a server this node controls is not
+// listed online.
+func (h *Node) pairedServerMissing(r *networkRun) bool {
+	h.mu.Lock()
+	defer h.mu.unlockQuiet()
+	if h.run != r || h.state != "online" {
+		return false
+	}
+	for _, grant := range h.disk.Outgoing {
+		if peer, ok := h.disk.Peers[grant.PeerID]; !ok || !peer.Online {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Node) discover(r *networkRun) error {
@@ -215,6 +262,14 @@ func (h *Node) discover(r *networkRun) error {
 
 // discoverLocked runs one discovery pass. Callers hold discovery.
 func (h *Node) discoverLocked(r *networkRun) error {
+	// A run that is not online yet has no network map and cannot dial: a pass now would only
+	// record every peer as unreachable. The loop runs one as soon as the run comes online.
+	h.mu.Lock()
+	online := h.run == r && h.state == "online"
+	h.mu.unlockQuiet()
+	if !online {
+		return ErrOffline
+	}
 	deadline := 8 * time.Second
 	if h.discoveryDeadline != 0 {
 		deadline = h.discoveryDeadline
@@ -241,11 +296,9 @@ func (h *Node) discoverLocked(r *networkRun) error {
 	}
 	h.mu.Unlock()
 	sort.Slice(peers, func(i, j int) bool { return peers[i].ID < peers[j].ID })
-	if h.controller {
-		// On-demand discovery refreshes paired servers before strangers, so the
-		// bounds below never crowd them out on a large tailnet.
-		sort.SliceStable(peers, func(i, j int) bool { return pins[peers[i].ID] != nil && pins[peers[j].ID] == nil })
-	}
+	// Paired servers are probed before strangers, so the bounds below never crowd
+	// them out on a large tailnet and the first workers reach them.
+	sort.SliceStable(peers, func(i, j int) bool { return pins[peers[i].ID] != nil && pins[peers[j].ID] == nil })
 	if len(peers) > 512 {
 		peers = peers[:512]
 	}
@@ -260,28 +313,15 @@ func (h *Node) discoverLocked(r *networkRun) error {
 		go func() {
 			defer workers.Done()
 			for peer := range jobs {
-				probeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
-				conn, err := h.dialAddresses(probeCtx, r, peer.Addresses, pins[peer.ID])
-				found := false
-				if err == nil {
-					// Discovery is not trust: the returned identity must nevertheless match
-					// this TLS session, and saved peers are never silently repinned.
-					response, _, err := request(conn, "GET", "/v1/discovery", nil)
-					if deadline, ok := probeCtx.Deadline(); ok {
-						conn.SetDeadline(deadline)
+				found, answered := h.probe(ctx, r, peer, pins[peer.ID])
+				if answered {
+					if pins[peer.ID] != nil {
+						h.listPairedOnline(r, found)
 					}
-					var info discoveryInfo
-					if err == nil && response.StatusCode == 200 && readJSON(bufio.NewReader(io.LimitReader(response.Body, maxWireLine+1)), &info) == nil && info.Version == 1 && info.InstanceID == fingerprint(conn.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo) && info.InstanceID != r.id {
-						results <- Peer{PeerID: peer.ID, InstanceID: info.InstanceID, Name: cleanName(info.Name), Online: true}
-						found = true
-					}
-					conn.Close()
-					h.untrack(conn)
-				}
-				if !found && ctx.Err() == nil {
+					results <- found
+				} else if ctx.Err() == nil {
 					failed <- peer.ID
 				}
-				stop()
 			}
 		}()
 	}
@@ -305,6 +345,11 @@ feed:
 	defer h.mu.Unlock()
 	if h.run != r {
 		return errors.New("Tailscale disconnected")
+	}
+	// A run that left online during the pass already listed every peer offline; its
+	// answers are no longer true.
+	if h.state != "online" {
+		return ErrOffline
 	}
 	h.discoveryWarning = nil
 	if withoutIPv4 != 0 {
@@ -345,6 +390,86 @@ feed:
 		h.lastError = &message
 	}
 	return err
+}
+
+// probe asks one peer, within 2 s, whether it is a Noli application and which.
+func (h *Node) probe(ctx context.Context, r *networkRun, peer networkPeer, pin []byte) (Peer, bool) {
+	probeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	conn, err := h.dialAddresses(probeCtx, r, peer.Addresses, pin)
+	if err != nil {
+		return Peer{}, false
+	}
+	defer func() {
+		conn.Close()
+		h.untrack(conn)
+	}()
+	// Discovery is not trust: the returned identity must nevertheless match
+	// this TLS session, and saved peers are never silently repinned.
+	response, _, err := request(conn, "GET", "/v1/discovery", nil)
+	if deadline, ok := probeCtx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+	var info discoveryInfo
+	if err == nil && response.StatusCode == 200 && readJSON(bufio.NewReader(io.LimitReader(response.Body, maxWireLine+1)), &info) == nil && info.Version == 1 && info.InstanceID == fingerprint(conn.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo) && info.InstanceID != r.id {
+		return Peer{PeerID: peer.ID, InstanceID: info.InstanceID, Name: cleanName(info.Name), Online: true}, true
+	}
+	return Peer{}, false
+}
+
+// probeMissingPaired probes only the servers this node controls that are not
+// listed online, and lists each one that answers. It saves nothing; the next
+// full pass does. It takes no discovery lock, so an explicit Discover is never
+// skipped for it; listPairedOnline is safe beside a pass.
+func (h *Node) probeMissingPaired(r *networkRun) {
+	h.mu.Lock()
+	online := h.run == r && h.state == "online"
+	missing := make(map[string][]byte)
+	for _, grant := range h.disk.Outgoing {
+		if peer, ok := h.disk.Peers[grant.PeerID]; !ok || !peer.Online {
+			missing[grant.PeerID] = grant.SPKI
+		}
+	}
+	h.mu.unlockQuiet()
+	if !online || len(missing) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 8*time.Second)
+	defer cancel()
+	peers, err := r.backend.peers(ctx)
+	if err != nil {
+		return
+	}
+	var probes sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	for _, peer := range peers {
+		if pin := missing[peer.ID]; pin != nil {
+			slots <- struct{}{}
+			probes.Go(func() {
+				defer func() { <-slots }()
+				if found, answered := h.probe(ctx, r, peer, pin); answered {
+					h.listPairedOnline(r, found)
+				}
+			})
+		}
+	}
+	probes.Wait()
+}
+
+// listPairedOnline lists a paired server that answered its probe as online at
+// once, without waiting for the rest of the pass: dialling it needs nothing
+// else, and status waiters see it now. The pass saves it with everything else.
+func (h *Node) listPairedOnline(r *networkRun, peer Peer) {
+	h.mu.Lock()
+	if known, ok := h.disk.Peers[peer.PeerID]; h.run != r || h.state != "online" || (ok && known == peer) {
+		h.mu.unlockQuiet()
+		return
+	}
+	if h.disk.Peers == nil {
+		h.disk.Peers = map[string]Peer{}
+	}
+	h.disk.Peers[peer.PeerID] = peer
+	h.mu.Unlock()
 }
 
 func bridge(left net.Conn, right net.Conn) {

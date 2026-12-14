@@ -623,7 +623,7 @@ func (b *gatedBackend) firstWave(t *testing.T) []string {
 	return wave
 }
 
-func TestControllerDiscoveryProbesPairedServersFirst(t *testing.T) {
+func TestDiscoveryProbesPairedServersFirst(t *testing.T) {
 	// Forty strangers sort before the paired server by node ID.
 	peers := []networkPeer{{ID: "zz-paired", Addresses: []string{"paired:7443"}, Online: true}}
 	for i := range 40 {
@@ -655,18 +655,14 @@ func TestControllerDiscoveryProbesPairedServersFirst(t *testing.T) {
 	if err := <-discovered; err != nil {
 		t.Fatal(err)
 	}
-	// Negative control: a full node's background discovery keeps ID order, so
-	// its first wave is the first 16 strangers.
+	// A full node's background discovery does the same, so a desktop finds the
+	// servers it controls first after a start.
 	full, err := openHelper(filepath.Join(privateTemp(t), "state"), "desktop", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wave := run(t, full).firstWave(t)
-	slices.Sort(wave)
-	for i, address := range wave {
-		if want := fmt.Sprintf("stranger-%02d:7443", i); address != want {
-			t.Fatalf("negative control: ID-ordered first wave is %v", wave)
-		}
+	if wave := run(t, full).firstWave(t); !slices.Contains(wave, "paired:7443") {
+		t.Fatalf("full node: paired server not in the first wave: %v", wave)
 	}
 }
 

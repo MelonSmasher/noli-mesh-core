@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-rc.4
+
+- Discovery runs when a run comes online instead of only on its 30 s interval. The first pass used to run as soon as the node listened, while it was still starting and had no network map, so it found nobody, and every paired server, loaded as offline, stayed listed offline for about 30 s after each start. A run that is not online no longer probes at all (`ErrOffline`).
+- Every pass probes paired servers before strangers (only controller-only nodes did), and lists each paired server that answers as online at once, waking status waiters, instead of after the slowest probe of the pass. The pass still saves everything when it ends.
+- After a run comes online, while a server this node controls is still not listed online, follow-ups 1, 2, 4 and 8 s apart probe only those servers (no strangers), because a node reports online once it reaches control, which can precede a server's arrival in the network map. They stop once every such server is listed online, and do not follow the periodic passes.
+- Contracts are unchanged from 0.2.0-rc.2.
+
 ## 0.2.0-rc.3
 
 - `status.peers` is a live list: a peer that was never paired leaves it once it is gone from the tailnet, offline there, or probed without answering, instead of staying forever as offline. Peers paired in either direction, and peers with a pairing in `status.pairings`, stay listed as offline. A peer a pass did not finish probing keeps its previous entry for one pass at most. State saved by an older core sheds its remembered strangers when opened. Stale entries no longer fill the 1024-peer bound and hide newly discovered peers.

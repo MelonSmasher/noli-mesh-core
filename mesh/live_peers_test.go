@@ -3,9 +3,11 @@
 package mesh
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -167,5 +169,159 @@ func TestDiscoveryListsOnlyAvailableOrPairedPeers(t *testing.T) {
 	}
 	if peer, ok := peerByID(a.Node, "server"); !ok || peer.Online {
 		t.Fatal("disconnect did not keep the paired server as offline")
+	}
+}
+
+// lateOnlineBackend reports "starting" until the test brings it online, as
+// tsnet does until its first network map arrives.
+type lateOnlineBackend struct {
+	*testBackend
+	started chan struct{}
+	update  func(string, string)
+	online  atomic.Bool
+	// Peer list reads once online, one per discovery pass that reached the network map.
+	reads atomic.Int32
+	// Dials by address.
+	mu     sync.Mutex
+	dialed map[string]int
+}
+
+func (b *lateOnlineBackend) dial(ctx context.Context, address string) (net.Conn, error) {
+	b.mu.Lock()
+	if b.dialed == nil {
+		b.dialed = map[string]int{}
+	}
+	b.dialed[address]++
+	b.mu.Unlock()
+	return b.testBackend.dial(ctx, address)
+}
+
+func (b *lateOnlineBackend) dials(address string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dialed[address]
+}
+
+// peers is empty until the run is online: there is no network map before that.
+func (b *lateOnlineBackend) peers(ctx context.Context) ([]networkPeer, error) {
+	if !b.online.Load() {
+		return nil, nil
+	}
+	peers, err := b.testBackend.peers(ctx)
+	b.reads.Add(1)
+	return peers, err
+}
+
+func (b *lateOnlineBackend) start(_ context.Context, _ bool, update func(string, string)) error {
+	b.update = update
+	update("starting", "")
+	close(b.started)
+	return nil
+}
+
+// comeOnline reports the run online once the helper has started the backend.
+func (b *lateOnlineBackend) comeOnline() {
+	<-b.started
+	b.online.Store(true)
+	b.update("online", "")
+}
+
+func TestDiscoveryRunsWhenTheRunComesOnline(t *testing.T) {
+	network := newNetwork()
+	ingress, _ := echoIngress(t)
+	a := startNode(t, network, "a", "", ingress)
+	server := startNode(t, network, "server", "", ingress)
+	pairNodes(t, a, server)
+	mustControl(t, a, controlRequest{Op: "disconnect"}, nil)
+
+	late := &lateOnlineBackend{testBackend: &testBackend{network: network, id: "a"}, started: make(chan struct{})}
+	a.Node.newBackend = func() networkBackend { return late }
+	if err := a.Node.Enable(false); err != nil {
+		t.Fatal(err)
+	}
+	await(t, func() bool { return a.Node.status().State == "starting" })
+	if peer, ok := peerByID(a.Node, "server"); !ok || peer.Online {
+		t.Fatal("the paired server was listed online before the run came online")
+	}
+	// The pass the loop ran while starting found nobody; the next one runs now,
+	// not at the 30 s interval.
+	late.comeOnline()
+	await(t, func() bool {
+		peer, ok := peerByID(a.Node, "server")
+		return ok && peer.Online
+	})
+}
+
+func TestDiscoveryListsAPairedServerBeforeThePassEnds(t *testing.T) {
+	network := newNetwork()
+	ingress, _ := echoIngress(t)
+	a := startNode(t, network, "a", "", ingress)
+	server := startNode(t, network, "server", "", ingress)
+	pairNodes(t, a, server)
+	startNode(t, network, "stranger", "", ingress)
+	route(network, "stranger", hangingAddress(t))
+	a.Node.mu.Lock()
+	listed := a.Node.disk.Peers["server"]
+	listed.Online = false
+	a.Node.disk.Peers["server"] = listed
+	a.Node.mu.Unlock()
+
+	r, err := a.Node.currentRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	started := time.Now()
+	go func() {
+		a.Node.discovery.Lock()
+		defer a.Node.discovery.Unlock()
+		done <- a.Node.discoverLocked(r)
+	}()
+	await(t, func() bool {
+		peer, ok := peerByID(a.Node, "server")
+		return ok && peer.Online
+	})
+	// The stranger's probe holds the pass for its full 2 s.
+	if listed := time.Since(started); listed > time.Second {
+		t.Fatalf("the paired server was listed after %v, when the pass ended", listed)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscoveryFindsAPairedServerThatJoinsTheNetworkMapLate(t *testing.T) {
+	network := newNetwork()
+	ingress, _ := echoIngress(t)
+	a := startNode(t, network, "a", "", ingress)
+	server := startNode(t, network, "server", "", ingress)
+	pairNodes(t, a, server)
+	startNode(t, network, "stranger", "", ingress)
+	mustControl(t, a, controlRequest{Op: "disconnect"}, nil)
+
+	late := &lateOnlineBackend{testBackend: &testBackend{network: network, id: "a"}, started: make(chan struct{})}
+	a.Node.newBackend = func() networkBackend { return late }
+	if err := a.Node.Enable(false); err != nil {
+		t.Fatal(err)
+	}
+	network.mu.Lock()
+	stranger := network.addresses["stranger"]
+	network.mu.Unlock()
+	// Online before the server is in the network map: the pass at online misses it.
+	network.mu.Lock()
+	address := network.addresses["server"]
+	delete(network.addresses, "server")
+	network.mu.Unlock()
+	late.comeOnline()
+	await(t, func() bool { return late.reads.Load() > 0 })
+	route(network, "server", address)
+	// A follow-up pass finds it, not the next 30 s interval.
+	await(t, func() bool {
+		peer, ok := peerByID(a.Node, "server")
+		return ok && peer.Online
+	})
+	// Follow-ups probe only the missing server; the stranger was probed once, at online.
+	if n := late.dials(stranger); n != 1 {
+		t.Fatalf("the stranger was dialled %d times", n)
 	}
 }

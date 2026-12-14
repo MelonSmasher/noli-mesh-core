@@ -67,7 +67,10 @@ type networkRun struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	started  chan struct{}
-	server   *http.Server
+	// Signalled each time the run comes online, so discovery runs then rather than waiting
+	// for its next interval. Before the first netmap a pass would find nobody.
+	online chan struct{}
+	server *http.Server
 	// Set under Node.mu once protected tsnet state failed to persist; the run
 	// stays unavailable until replaced.
 	storageFailed bool
@@ -277,7 +280,7 @@ func (h *Node) enable(interactive bool) error {
 func (h *Node) startRun(backend networkBackend, interactive bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.mu.Lock()
-	r := &networkRun{backend: backend, identity: h.identity, id: h.id, ctx: ctx, cancel: cancel, started: make(chan struct{})}
+	r := &networkRun{backend: backend, identity: h.identity, id: h.id, ctx: ctx, cancel: cancel, started: make(chan struct{}), online: make(chan struct{}, 1)}
 	controller := h.controller
 	h.mu.Unlock()
 	if !controller {
@@ -308,6 +311,12 @@ func (h *Node) startRun(backend networkBackend, interactive bool) {
 			}
 			if state != "online" && h.state == "online" {
 				h.closeConnectionsLocked()
+			}
+			if state == "online" && h.state != "online" {
+				select {
+				case r.online <- struct{}{}:
+				default:
+				}
 			}
 			h.state, h.authURL = state, nil
 			if auth != "" && safeAuthURL(auth) {
