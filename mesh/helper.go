@@ -74,6 +74,10 @@ type networkRun struct {
 	// Set under Node.mu once protected tsnet state failed to persist; the run
 	// stays unavailable until replaced.
 	storageFailed bool
+	// Under Node.mu: a count of listPairedOnline listings, and the count at each
+	// paired server's latest one, so a pass that began earlier keeps them.
+	listings     uint64
+	listedOnline map[string]uint64
 }
 
 type Node struct {

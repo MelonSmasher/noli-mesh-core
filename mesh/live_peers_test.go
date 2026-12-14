@@ -325,3 +325,48 @@ func TestDiscoveryFindsAPairedServerThatJoinsTheNetworkMapLate(t *testing.T) {
 		t.Fatalf("the stranger was dialled %d times", n)
 	}
 }
+
+func TestDiscoveryKeepsAPairedServerAFollowUpFoundDuringAPass(t *testing.T) {
+	network := newNetwork()
+	ingress, _ := echoIngress(t)
+	a := startNode(t, network, "a", "", ingress)
+	server := startNode(t, network, "server", "", ingress)
+	pairNodes(t, a, server)
+	startNode(t, network, "stranger", "", ingress)
+	route(network, "stranger", hangingAddress(t))
+	// The server is listed offline and not in the network map yet.
+	network.mu.Lock()
+	address := network.addresses["server"]
+	delete(network.addresses, "server")
+	network.mu.Unlock()
+	a.Node.mu.Lock()
+	listed := a.Node.disk.Peers["server"]
+	listed.Online = false
+	a.Node.disk.Peers["server"] = listed
+	a.Node.mu.Unlock()
+
+	r, err := a.Node.currentRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dials := a.backend.dials.Load()
+	done := make(chan error, 1)
+	go func() {
+		a.Node.discovery.Lock()
+		defer a.Node.discovery.Unlock()
+		done <- a.Node.discoverLocked(r)
+	}()
+	// The pass has read the network map once it dials the stranger, which holds it for 2 s.
+	await(t, func() bool { return a.backend.dials.Load() > dials })
+	route(network, "server", address)
+	a.Node.probeMissingPaired(r)
+	if peer, ok := peerByID(a.Node, "server"); !ok || !peer.Online {
+		t.Fatal("the follow-up did not list the server")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if peer, ok := peerByID(a.Node, "server"); !ok || !peer.Online {
+		t.Fatal("a pass that read the network map before the server joined listed it offline again")
+	}
+}

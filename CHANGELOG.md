@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-rc.5
+
+- A discovery pass no longer lists a paired server offline when a probe found it online after the pass read the network map. A pass that started just before the server joined the network map, and was held open by slow probes while a follow-up probe reached the server, used to mark it offline again at its end until the next pass.
+- Contracts are unchanged from 0.2.0-rc.2.
+
 ## 0.2.0-rc.4
 
 - Discovery runs when a run comes online instead of only on its 30 s interval. The first pass used to run as soon as the node listened, while it was still starting and had no network map, so it found nobody, and every paired server, loaded as offline, stayed listed offline for about 30 s after each start. A run that is not online no longer probes at all (`ErrOffline`).

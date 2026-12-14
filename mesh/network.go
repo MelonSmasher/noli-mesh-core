@@ -266,6 +266,7 @@ func (h *Node) discoverLocked(r *networkRun) error {
 	// record every peer as unreachable. The loop runs one as soon as the run comes online.
 	h.mu.Lock()
 	online := h.run == r && h.state == "online"
+	since := r.listings
 	h.mu.unlockQuiet()
 	if !online {
 		return ErrOffline
@@ -364,6 +365,11 @@ feed:
 	h.disk.Peers = make(map[string]Peer, len(oldPeers)+len(results))
 	carried := map[string]bool{}
 	for id, peer := range oldPeers {
+		// A probe that answered after this pass read the network map knows better.
+		if peer.Online && r.listedOnline[id] > since {
+			h.disk.Peers[id] = peer
+			continue
+		}
 		if online, ok := listed[id]; ok && online && !missed[id] && !h.carried[id] {
 			h.disk.Peers[id] = peer
 			carried[id] = true
@@ -461,7 +467,16 @@ func (h *Node) probeMissingPaired(r *networkRun) {
 // else, and status waiters see it now. The pass saves it with everything else.
 func (h *Node) listPairedOnline(r *networkRun, peer Peer) {
 	h.mu.Lock()
-	if known, ok := h.disk.Peers[peer.PeerID]; h.run != r || h.state != "online" || (ok && known == peer) {
+	if h.run != r || h.state != "online" {
+		h.mu.unlockQuiet()
+		return
+	}
+	if r.listedOnline == nil {
+		r.listedOnline = map[string]uint64{}
+	}
+	r.listings++
+	r.listedOnline[peer.PeerID] = r.listings
+	if known, ok := h.disk.Peers[peer.PeerID]; ok && known == peer {
 		h.mu.unlockQuiet()
 		return
 	}
