@@ -371,7 +371,7 @@ func TestDiscoverySaveFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// An empty test roster makes discovery mark the saved peer offline,
+			// An empty test roster makes discovery drop the saved, unpaired peer,
 			// without any background loop or real Tailscale enrollment.
 			r := &networkRun{ctx: context.Background(), backend: &testBackend{network: newNetwork()}}
 			h.run, h.state, h.disk.Enabled = r, "online", true

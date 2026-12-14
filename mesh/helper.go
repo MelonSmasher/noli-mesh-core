@@ -89,6 +89,11 @@ type Node struct {
 	lastError   *string
 	// discoveryWarning is runtime-only and never replaces lastError.
 	discoveryWarning *string
+	// carried holds the peers the last discovery pass kept without finishing
+	// their probes; each is kept that way for one pass at most. Guarded by discovery.
+	carried map[string]bool
+	// discoveryDeadline replaces the 8 s pass bound when set (tests). Guarded by discovery.
+	discoveryDeadline time.Duration
 	run         *networkRun
 	pairs       map[string]*pendingPair
 	connections map[net.Conn]struct{}
@@ -382,10 +387,34 @@ func (h *Node) closeConnectionsLocked() {
 			p.conn.Close()
 		}
 	}
-	for id, peer := range h.disk.Peers {
-		peer.Online = false
-		h.disk.Peers[id] = peer
+	h.disk.Peers = offlinePeers(h.disk.Peers, h.remembersPeerLocked)
+}
+
+// remembersPeerLocked reports whether peer stays listed while it is not
+// available: it holds a grant in either direction or has a pairing in status.
+// Discovery lists every other peer only while it answers.
+func (h *Node) remembersPeerLocked(peer Peer) bool {
+	if h.disk.pairedWith(peer.InstanceID) {
+		return true
 	}
+	for _, p := range h.pairs {
+		if p.view.InstanceID == peer.InstanceID {
+			return true
+		}
+	}
+	return false
+}
+
+// offlinePeers is peers marked offline, keeping only those remember accepts.
+func offlinePeers(peers map[string]Peer, remember func(Peer) bool) map[string]Peer {
+	result := make(map[string]Peer, len(peers))
+	for id, peer := range peers {
+		if remember(peer) {
+			peer.Online = false
+			result[id] = peer
+		}
+	}
+	return result
 }
 func (h *Node) stopRun(r *networkRun) {
 	r.cancel()
@@ -405,11 +434,7 @@ func (h *Node) disconnect() error {
 	oldEnabled := h.disk.Enabled
 	h.disk.Enabled = false
 	oldPeers := h.disk.Peers
-	h.disk.Peers = make(map[string]Peer, len(oldPeers))
-	for id, peer := range oldPeers {
-		peer.Online = false
-		h.disk.Peers[id] = peer
-	}
+	h.disk.Peers = offlinePeers(oldPeers, h.remembersPeerLocked)
 	err := h.store.save(h.disk)
 	if err != nil && !stateSaveCommitted(err) {
 		h.disk.Enabled = oldEnabled

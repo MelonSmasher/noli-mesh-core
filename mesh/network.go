@@ -204,22 +204,35 @@ func (h *Node) discoveryLoop(r *networkRun) {
 		}
 	}
 }
+
 func (h *Node) discover(r *networkRun) error {
 	if !h.discovery.TryLock() {
 		return nil
 	}
 	defer h.discovery.Unlock()
-	ctx, cancel := context.WithTimeout(r.ctx, 8*time.Second)
+	return h.discoverLocked(r)
+}
+
+// discoverLocked runs one discovery pass. Callers hold discovery.
+func (h *Node) discoverLocked(r *networkRun) error {
+	deadline := 8 * time.Second
+	if h.discoveryDeadline != 0 {
+		deadline = h.discoveryDeadline
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, deadline)
 	defer cancel()
 	peers, err := r.backend.peers(ctx)
 	if err != nil {
 		return errors.New("cannot refresh Tailscale peers")
 	}
 	withoutIPv4 := 0
+	// Control's online flag for every listed peer, including any past the probe bound.
+	listed := make(map[string]bool, len(peers))
 	for _, peer := range peers {
 		if len(peer.Addresses) == 0 {
 			withoutIPv4++
 		}
+		listed[peer.ID] = peer.Online
 	}
 	h.mu.Lock()
 	pins := make(map[string][]byte, len(h.disk.Outgoing))
@@ -237,6 +250,9 @@ func (h *Node) discover(r *networkRun) error {
 		peers = peers[:512]
 	}
 	results := make(chan Peer, len(peers))
+	// Peers probed in full that did not answer as a Noli application. One the
+	// pass deadline cut short, or never reached, is not among them.
+	failed := make(chan string, len(peers))
 	jobs := make(chan networkPeer)
 	var workers sync.WaitGroup
 	for range 16 {
@@ -246,6 +262,7 @@ func (h *Node) discover(r *networkRun) error {
 			for peer := range jobs {
 				probeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 				conn, err := h.dialAddresses(probeCtx, r, peer.Addresses, pins[peer.ID])
+				found := false
 				if err == nil {
 					// Discovery is not trust: the returned identity must nevertheless match
 					// this TLS session, and saved peers are never silently repinned.
@@ -256,9 +273,13 @@ func (h *Node) discover(r *networkRun) error {
 					var info discoveryInfo
 					if err == nil && response.StatusCode == 200 && readJSON(bufio.NewReader(io.LimitReader(response.Body, maxWireLine+1)), &info) == nil && info.Version == 1 && info.InstanceID == fingerprint(conn.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo) && info.InstanceID != r.id {
 						results <- Peer{PeerID: peer.ID, InstanceID: info.InstanceID, Name: cleanName(info.Name), Online: true}
+						found = true
 					}
 					conn.Close()
 					h.untrack(conn)
+				}
+				if !found && ctx.Err() == nil {
+					failed <- peer.ID
 				}
 				stop()
 			}
@@ -275,6 +296,11 @@ feed:
 	close(jobs)
 	workers.Wait()
 	close(results)
+	close(failed)
+	missed := make(map[string]bool, len(failed))
+	for id := range failed {
+		missed[id] = true
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.run != r {
@@ -285,18 +311,32 @@ feed:
 		message := fmt.Sprintf("%d tailnet devices have no IPv4 address; Noli Mesh needs Tailscale IPv4 enabled", withoutIPv4)
 		h.discoveryWarning = &message
 	}
+	// The list is live: a peer leaves once it is gone from the tailnet, offline
+	// there, or probed without answering, unless it is paired. A peer this pass
+	// did not finish probing keeps what the last pass found, for one pass only,
+	// so one the deadline cuts on every pass does not stay online.
 	oldPeers := h.disk.Peers
 	h.disk.Peers = make(map[string]Peer, len(oldPeers)+len(results))
+	carried := map[string]bool{}
 	for id, peer := range oldPeers {
-		peer.Online = false
-		h.disk.Peers[id] = peer
+		if online, ok := listed[id]; ok && online && !missed[id] && !h.carried[id] {
+			h.disk.Peers[id] = peer
+			carried[id] = true
+		} else if h.remembersPeerLocked(peer) {
+			peer.Online = false
+			h.disk.Peers[id] = peer
+		}
 	}
 	for peer := range results {
+		delete(carried, peer.PeerID)
 		if _, known := h.disk.Peers[peer.PeerID]; known || len(h.disk.Peers) < 1024 {
 			h.disk.Peers[peer.PeerID] = peer
 		}
 	}
 	err = h.store.save(h.disk)
+	if err == nil || stateSaveCommitted(err) {
+		h.carried = carried
+	}
 	if err != nil {
 		if !stateSaveCommitted(err) {
 			h.disk.Peers = oldPeers

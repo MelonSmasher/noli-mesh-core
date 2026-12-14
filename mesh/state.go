@@ -184,11 +184,24 @@ func decodeState(data []byte) (diskState, error) {
 			return diskState{}, ErrStateUnreadable
 		}
 	}
+	// Peers seen but never paired are not remembered across a restart.
 	for id, peer := range state.Peers {
+		if !state.pairedWith(peer.InstanceID) {
+			delete(state.Peers, id)
+			continue
+		}
 		peer.Online = false
 		state.Peers[id] = peer
 	}
 	return state, nil
+}
+
+// pairedWith reports whether this node holds a grant in either direction for
+// the application identity instanceID.
+func (s *diskState) pairedWith(instanceID string) bool {
+	_, outgoing := s.Outgoing[instanceID]
+	_, incoming := s.Incoming[instanceID]
+	return outgoing || incoming
 }
 
 // loadSealed opens protected state. Only a definitive missing key or absent

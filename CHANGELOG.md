@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-rc.3
+
+- `status.peers` is a live list: a peer that was never paired leaves it once it is gone from the tailnet, offline there, or probed without answering, instead of staying forever as offline. Peers paired in either direction, and peers with a pairing in `status.pairings`, stay listed as offline. A peer a pass did not finish probing keeps its previous entry for one pass at most. State saved by an older core sheds its remembered strangers when opened. Stale entries no longer fill the 1024-peer bound and hide newly discovered peers.
+- Contracts are unchanged from 0.2.0-rc.2.
+
 ## 0.2.0-rc.2
 
 - Desktop IPC `set_role` (`controller_id`, `role`) changes an existing incoming grant's role without pairing again. The grant keeps its request ID and generation, the new role is saved, and the controller's live connections (tunnels and SSH sessions) close so it applies at once. Setting the current role changes nothing. `role` is required and must be from the closed set; only the host holding the grant can change it. `Node.SetRole` is the Go API.
