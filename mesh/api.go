@@ -126,6 +126,14 @@ func (h *Node) Revoke(id string) error                   { return h.revoke(id) }
 func (h *Node) Forget(id string) error                   { return h.forget(id) }
 func (h *Node) Dial(instanceID string) (net.Conn, error) { return h.dialTunnel(instanceID) }
 
+// DialForwarded is Dial for a tunnel the caller bridges to something other
+// than itself, such as a loopback port any local program can open. The server
+// learns it in the ingress preface (`"forwarded": true`), so it can refuse to
+// grant anything on this device's identity alone over that tunnel.
+func (h *Node) DialForwarded(instanceID string) (net.Conn, error) {
+	return h.dialTunnelPath(instanceID, "/v1/rpc", true)
+}
+
 // WaitServer returns nil once the paired server's tailnet node is in this
 // node's network map and reported online by control. A node reports "online"
 // as soon as it reaches control, which can precede the peer's arrival after a

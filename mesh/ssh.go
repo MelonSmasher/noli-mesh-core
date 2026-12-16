@@ -70,7 +70,7 @@ func (h *Node) DialSSH(instanceID string) (net.Conn, error) {
 	if h.controller {
 		return nil, ErrControllerOnly
 	}
-	return h.dialTunnelPath(instanceID, "/v1/ssh")
+	return h.dialTunnelPath(instanceID, "/v1/ssh", false)
 }
 
 func (h *Node) SSHInfo(instanceID string) (SSHInfo, error) {

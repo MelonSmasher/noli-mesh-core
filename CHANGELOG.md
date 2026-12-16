@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.8
+
+- Desktop IPC `dial` takes an optional `forwarded: true` (Go `Node.DialForwarded`) for a tunnel the controller bridges to something other than itself, such as a loopback port any local program can open. The controller sends `Noli-Forwarded: 1` on that tunnel's CONNECT; the host's ingress preface then carries `"forwarded": true` (the key is omitted otherwise), and the dial reply echoes `{"forwarded": …}` so a caller can refuse a helper that ignored the request. A host can refuse to grant anything on the controller's identity alone over such a tunnel. `forwarded` is refused on any other op; SSH dials are never marked.
+- Release contract `desktop_ipc: 4`. `mesh_wire` stays 1: an older helper ignores the header, so the mark reaches a host only when both machines run 0.2.0-rc.8 or later. An older helper refuses a `forwarded` field as an invalid request.
+- 0.2.0-rc.7 was tagged but never published (its macOS build never got a runner); this release carries its changes, listed below.
+
 ## 0.2.0-rc.7
 
 - The RPC ingress preface also carries the grant's `generation` beside its `role`. It is the persisted generation `status` reports: it survives a helper restart and changes only when the controller pairs again. A host can bind credentials it issues over the ingress to that generation and refuse them once the grant is replaced. Hosts that ignore unknown preface fields are unaffected.

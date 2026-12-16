@@ -417,7 +417,7 @@ class PublisherTest(unittest.TestCase):
             files = publish.load_candidates(root, None, COMMIT, mobile.DRY_RUN_VERSION, desktop=False)
             self.assertEqual([name for name, _ in files][-1], "manifest.json")
             combined = mobile.parse_json(files[-1][1], "manifest")
-            self.assertEqual(combined["contracts"], {"desktop_ipc": 3, "mesh_wire": 1, "state": 2, "mobile_c_abi": ABI})
+            self.assertEqual(combined["contracts"], {"desktop_ipc": 4, "mesh_wire": 1, "state": 2, "mobile_c_abi": ABI})
             # A dry-run build can never pass as a tagged release.
             with self.assertRaisesRegex(publish.PublishError, "version/tag mismatch"):
                 publish.load_candidates(root, "v0.0.0", COMMIT, mobile.DRY_RUN_VERSION, desktop=False)

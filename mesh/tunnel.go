@@ -73,15 +73,18 @@ func (h *Node) acceptTunnel(r *networkRun, w http.ResponseWriter, req *http.Requ
 		h.mu.Unlock()
 	}()
 	ingress.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, forwarded := req.Header[http.CanonicalHeaderKey(forwardedHeader)]
 	// Role and generation are the grant's at registration. set_role, revoke and
 	// a re-pair close every registered connection, so a live connection's role
-	// and generation are always current.
+	// and generation are always current. Forwarded is omitted unless the
+	// controller marked this tunnel, so a host never reads a stray false.
 	preface := struct {
 		Version      int    `json:"version"`
 		ControllerID string `json:"controller_id"`
 		Role         string `json:"role"`
 		Generation   string `json:"generation"`
-	}{1, id, current.Role, current.Generation}
+		Forwarded    bool   `json:"forwarded,omitempty"`
+	}{1, id, current.Role, current.Generation, forwarded}
 	if writeJSON(ingress, preface) != nil {
 		return
 	}
@@ -97,10 +100,14 @@ func (h *Node) acceptTunnel(r *networkRun, w http.ResponseWriter, req *http.Requ
 }
 
 func (h *Node) dialTunnel(instanceID string) (net.Conn, error) {
-	return h.dialTunnelPath(instanceID, "/v1/rpc")
+	return h.dialTunnelPath(instanceID, "/v1/rpc", false)
 }
 
-func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
+// forwardedHeader marks an RPC tunnel the controller bridges to something other
+// than itself. Its presence is the mark, whatever its value; SSH never sends it.
+const forwardedHeader = "Noli-Forwarded"
+
+func (h *Node) dialTunnelPath(instanceID, path string, forwarded bool) (net.Conn, error) {
 	r, err := h.currentRun()
 	if err != nil {
 		return nil, err
@@ -128,7 +135,11 @@ func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
 		}
 		return nil, errors.New("peer did not open the RPC connection or is offline")
 	}
-	response, reader, err := request(conn, "CONNECT", path, nil)
+	extra := ""
+	if forwarded && path == "/v1/rpc" {
+		extra = forwardedHeader + ": 1\r\n"
+	}
+	response, reader, err := requestWith(conn, "CONNECT", path, nil, extra)
 	if err == nil && path == "/v1/ssh" && (response.StatusCode == http.StatusNotImplemented || response.StatusCode == sshRoleRefusal) {
 		conn.Close()
 		h.untrack(conn)

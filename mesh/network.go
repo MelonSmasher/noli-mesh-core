@@ -129,7 +129,12 @@ func (h *Node) dialAddresses(ctx context.Context, r *networkRun, addresses []str
 }
 
 func request(conn net.Conn, method, path string, body []byte) (*http.Response, *bufio.Reader, error) {
-	if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: noli.mesh\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", method, path, len(body)); err != nil {
+	return requestWith(conn, method, path, body, "")
+}
+
+// requestWith sends extra, a block of complete "Name: value\r\n" header lines.
+func requestWith(conn net.Conn, method, path string, body []byte, extra string) (*http.Response, *bufio.Reader, error) {
+	if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: noli.mesh\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n", method, path, len(body), extra); err != nil {
 		return nil, nil, err
 	}
 	if len(body) != 0 {

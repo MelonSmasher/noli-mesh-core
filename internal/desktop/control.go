@@ -40,6 +40,16 @@ type controlRequest struct {
 	AfterSeq  *uint64         `json:"after_seq,omitempty"`
 	TimeoutMS *int64          `json:"timeout_ms,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
+	// Forwarded is dial's and refused on any other op: the caller bridges this
+	// tunnel to something other than itself, such as a loopback port. The
+	// server is told, so it can refuse to grant anything on identity alone.
+	Forwarded *bool `json:"forwarded,omitempty"`
+}
+
+// dialReply is dial's value: whether the tunnel was marked forwarded, so a
+// caller can refuse to bridge through a helper that ignored the request.
+type dialReply struct {
+	Forwarded bool `json:"forwarded"`
 }
 
 // validControlRequest refuses fields that belong to another op.
@@ -48,6 +58,9 @@ func validControlRequest(req controlRequest) bool {
 		return false
 	}
 	if (req.AfterSeq != nil || req.TimeoutMS != nil) && req.Op != "status_wait" {
+		return false
+	}
+	if req.Forwarded != nil && req.Op != "dial" {
 		return false
 	}
 	return req.TimeoutMS == nil || *req.TimeoutMS >= 0
@@ -229,17 +242,24 @@ func controlConn(h *mesh.Node, conn net.Conn, requests, tunnels, contexts, waits
 			return
 		}
 		var tunnel net.Conn
+		var reply any
 		if req.Op == "ssh_dial" {
 			tunnel, err = h.DialSSH(req.InstanceID)
 		} else {
-			tunnel, err = h.Dial(req.InstanceID)
+			forwarded := req.Forwarded != nil && *req.Forwarded
+			if forwarded {
+				tunnel, err = h.DialForwarded(req.InstanceID)
+			} else {
+				tunnel, err = h.Dial(req.InstanceID)
+			}
+			reply = dialReply{Forwarded: forwarded}
 		}
 		if err != nil {
 			controlReply(conn, nil, err)
 			return
 		}
 		defer tunnel.Close()
-		if controlReply(conn, nil, nil) != nil {
+		if controlReply(conn, reply, nil) != nil {
 			return
 		}
 		conn.SetDeadline(time.Time{})

@@ -272,12 +272,16 @@ func pairNodes(t *testing.T, a, b *testNode) Pairing {
 }
 func controlDial(t *testing.T, n *testNode, id string) net.Conn {
 	t.Helper()
+	return controlDialWith(t, n, controlRequest{Op: "dial", InstanceID: id}, "{\"ok\":true,\"value\":{\"forwarded\":false}}\n")
+}
+func controlDialWith(t *testing.T, n *testNode, req controlRequest, want string) net.Conn {
+	t.Helper()
 	conn, err := net.Dial("unix", n.control)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if writeJSON(conn, controlRequest{Op: "dial", InstanceID: id}) != nil {
+	if writeJSON(conn, req) != nil {
 		t.Fatal("dial write")
 	}
 	reader := bufio.NewReader(conn)
@@ -285,7 +289,7 @@ func controlDial(t *testing.T, n *testNode, id string) net.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(line, []byte("{\"ok\":true,\"value\":null}\n")) {
+	if !bytes.Equal(line, []byte(want)) {
 		conn.Close()
 		t.Fatalf("unexpected dial reply: %s", line)
 	}

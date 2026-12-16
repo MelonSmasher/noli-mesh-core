@@ -36,6 +36,11 @@ type controlRequest struct {
 	AfterSeq     *uint64         `json:"after_seq,omitempty"`
 	TimeoutMS    *int64          `json:"timeout_ms,omitempty"`
 	Payload      json.RawMessage `json:"payload,omitempty"`
+	Forwarded    *bool           `json:"forwarded,omitempty"`
+}
+
+type dialReply struct {
+	Forwarded bool `json:"forwarded"`
 }
 
 func validControlRequest(req controlRequest) bool {
@@ -43,6 +48,9 @@ func validControlRequest(req controlRequest) bool {
 		return false
 	}
 	if (req.AfterSeq != nil || req.TimeoutMS != nil) && req.Op != "status_wait" {
+		return false
+	}
+	if req.Forwarded != nil && req.Op != "dial" {
 		return false
 	}
 	return req.TimeoutMS == nil || *req.TimeoutMS >= 0
@@ -251,17 +259,24 @@ func (h *Node) controlConn(conn net.Conn, requests, tunnels, contexts, waits cha
 			return
 		}
 		var tunnel net.Conn
+		var reply any
 		if req.Op == "ssh_dial" {
 			tunnel, err = h.DialSSH(req.InstanceID)
 		} else {
-			tunnel, err = h.dialTunnel(req.InstanceID)
+			forwarded := req.Forwarded != nil && *req.Forwarded
+			if forwarded {
+				tunnel, err = h.DialForwarded(req.InstanceID)
+			} else {
+				tunnel, err = h.dialTunnel(req.InstanceID)
+			}
+			reply = dialReply{Forwarded: forwarded}
 		}
 		if err != nil {
 			controlReply(conn, nil, err)
 			return
 		}
 		defer tunnel.Close()
-		if controlReply(conn, nil, nil) != nil {
+		if controlReply(conn, reply, nil) != nil {
 			return
 		}
 		conn.SetDeadline(time.Time{})
