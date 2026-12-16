@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.9
+
+- The release workflow can run its Apple Silicon jobs (verify, build, smoke) on a self-hosted runner: set the `APPLE_SILICON_RUNNER` repository variable to a JSON `runs-on` such as `["self-hosted","macOS","ARM64","noli-release"]`. Unset, they run on hosted `macos-15` as before. Pull requests never use it.
+- 0.2.0-rc.8 was tagged but never published (no hosted `macos-15` runner picked up its jobs); this release carries its changes, listed below.
+- Contracts are unchanged from 0.2.0-rc.8.
+
 ## 0.2.0-rc.8
 
 - Desktop IPC `dial` takes an optional `forwarded: true` (Go `Node.DialForwarded`) for a tunnel the controller bridges to something other than itself, such as a loopback port any local program can open. The controller sends `Noli-Forwarded: 1` on that tunnel's CONNECT; the host's ingress preface then carries `"forwarded": true` (the key is omitted otherwise), and the dial reply echoes `{"forwarded": …}` so a caller can refuse a helper that ignored the request. A host can refuse to grant anything on the controller's identity alone over such a tunnel. `forwarded` is refused on any other op; SSH dials are never marked.

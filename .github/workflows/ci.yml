@@ -12,6 +12,13 @@ on:
         required: true
         type: string
   workflow_call:
+    inputs:
+      # JSON runs-on for the Apple Silicon jobs. Only a tagged release passes it (from the
+      # APPLE_SILICON_RUNNER repository variable); pull requests always use the hosted runner.
+      apple-silicon-runner:
+        type: string
+        required: false
+        default: '"macos-15"'
 permissions:
   contents: read
 concurrency:
@@ -33,7 +40,7 @@ jobs:
             go: 1.26.9
           - runner: windows-2022
             go: 1.27.1
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && fromJSON(inputs.apple-silicon-runner || '"macos-15"') || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

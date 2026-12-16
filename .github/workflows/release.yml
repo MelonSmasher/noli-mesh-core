@@ -22,6 +22,11 @@ jobs:
   verify:
     needs: identity
     uses: ./.github/workflows/ci.yml
+    with:
+      # Set the APPLE_SILICON_RUNNER repository variable (JSON runs-on, e.g.
+      # ["self-hosted","macOS","ARM64","noli-release"]) to run the Apple Silicon jobs of a
+      # release on a self-hosted runner while hosted macos-15 runners are unavailable.
+      apple-silicon-runner: ${{ vars.APPLE_SILICON_RUNNER || '"macos-15"' }}
   vpn:
     needs: identity
     runs-on: ubuntu-22.04
@@ -58,7 +63,7 @@ jobs:
           - target: android
             runner: ubuntu-22.04
             go: 1.27.1
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && fromJSON(vars.APPLE_SILICON_RUNNER || '"macos-15"') || matrix.runner }}
     env:
       ANDROID_HOME: ${{ github.workspace }}/build/android-sdk
       ANDROID_NDK: ${{ github.workspace }}/build/android-sdk/ndk/30.0.16248370
@@ -124,7 +129,7 @@ jobs:
             runner: ubuntu-22.04-arm
           - target: windows-amd64
             runner: windows-2022
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && fromJSON(vars.APPLE_SILICON_RUNNER || '"macos-15"') || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -147,7 +152,7 @@ jobs:
           - platform: android
             runner: ubuntu-22.04
             link: ''
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && fromJSON(vars.APPLE_SILICON_RUNNER || '"macos-15"') || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
