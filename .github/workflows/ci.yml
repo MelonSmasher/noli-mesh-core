@@ -1,9 +1,9 @@
 name: CI
 on:
   pull_request:
-    branches: [main]
+    branches: [staging, main]
   push:
-    branches: [main]
+    branches: [staging, main]
   workflow_dispatch:
     inputs:
       noli_ref:
@@ -12,13 +12,9 @@ on:
         required: true
         type: string
   workflow_call:
-    inputs:
-      # JSON runs-on for the Apple Silicon jobs. Only a tagged release passes it (from the
-      # APPLE_SILICON_RUNNER repository variable); pull requests always use the hosted runner.
-      apple-silicon-runner:
-        type: string
-        required: false
-        default: '"macos-15"'
+# The APPLE_SILICON_RUNNER repository variable (JSON runs-on, e.g.
+# ["self-hosted","macOS","ARM64","noli-mac"]) moves every macos-15 job to the owner's Mac, only
+# for a run the owner started from this repository: forks, bots and other people run hosted.
 permissions:
   contents: read
 concurrency:
@@ -40,7 +36,7 @@ jobs:
             go: 1.26.9
           - runner: windows-2022
             go: 1.27.1
-    runs-on: ${{ matrix.runner == 'macos-15' && fromJSON(inputs.apple-silicon-runner || '"macos-15"') || matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -121,7 +117,7 @@ jobs:
             runner: macos-15
           - platform: android
             runner: ubuntu-22.04
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     env:
       ANDROID_HOME: ${{ github.workspace }}/build/android-sdk
       ANDROID_NDK: ${{ github.workspace }}/build/android-sdk/ndk/30.0.16248370
@@ -151,7 +147,7 @@ jobs:
   mobile-consumer:
     if: github.ref_type != 'tag'
     needs: mobile
-    runs-on: macos-15
+    runs-on: ${{ github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || 'macos-15' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
