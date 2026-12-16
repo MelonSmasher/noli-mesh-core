@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.7
+
+- The RPC ingress preface also carries the grant's `generation` beside its `role`. It is the persisted generation `status` reports: it survives a helper restart and changes only when the controller pairs again. A host can bind credentials it issues over the ingress to that generation and refuse them once the grant is replaced. Hosts that ignore unknown preface fields are unaffected.
+- Pairing a controller that already holds a grant on this host closes that controller's live connections, as revoke and `set_role` do. A connection registered under the old grant carried the old generation's preface, and used to stay open after the re-pair.
+- Contracts are unchanged from 0.2.0-rc.2.
+
 ## 0.2.0-rc.6
 
 - A run that comes online just as a discovery pass begins no longer gets a second full pass straight after it: the pass already covered it, so only the follow-ups for missing paired servers run. Found by the late-network-map test on the macOS release runner.

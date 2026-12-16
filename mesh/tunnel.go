@@ -73,13 +73,15 @@ func (h *Node) acceptTunnel(r *networkRun, w http.ResponseWriter, req *http.Requ
 		h.mu.Unlock()
 	}()
 	ingress.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	// Role is the grant's role at registration. set_role closes every
-	// registered connection, so a live connection's role is always current.
+	// Role and generation are the grant's at registration. set_role, revoke and
+	// a re-pair close every registered connection, so a live connection's role
+	// and generation are always current.
 	preface := struct {
 		Version      int    `json:"version"`
 		ControllerID string `json:"controller_id"`
 		Role         string `json:"role"`
-	}{1, id, current.Role}
+		Generation   string `json:"generation"`
+	}{1, id, current.Role, current.Generation}
 	if writeJSON(ingress, preface) != nil {
 		return
 	}

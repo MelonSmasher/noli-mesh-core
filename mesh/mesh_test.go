@@ -313,8 +313,9 @@ func echoIngress(t *testing.T) (string, <-chan string) {
 					Version      int    `json:"version"`
 					ControllerID string `json:"controller_id"`
 					Role         string `json:"role"`
+					Generation   string `json:"generation"`
 				}
-				if readJSON(reader, &preface) != nil || preface.Version != 1 || !approvableRole(preface.Role) {
+				if readJSON(reader, &preface) != nil || preface.Version != 1 || !approvableRole(preface.Role) || len(preface.Generation) != 64 {
 					return
 				}
 				controllers <- preface.ControllerID

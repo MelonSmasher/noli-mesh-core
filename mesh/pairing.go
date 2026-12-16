@@ -281,6 +281,13 @@ func (h *Node) acceptPair(r *networkRun, w http.ResponseWriter, req *http.Reques
 				h.mu.Unlock()
 				return
 			}
+			// The grant has a new generation: connections registered under the
+			// old one carry its preface, so they close as on revoke.
+			if exists {
+				for live := range h.inbound[controllerID] {
+					live.Close()
+				}
+			}
 			p.view.State, p.view.Code = "complete", ""
 			h.mu.Unlock()
 			writeJSON(conn, pairMessage{"complete"})
