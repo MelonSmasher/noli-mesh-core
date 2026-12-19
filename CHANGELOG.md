@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.10
+
+- Mobile C ABI `noli_mesh_dial_forwarded` is `noli_mesh_dial` for a stream the app bridges to something other than itself, such as a loopback port any app on the phone can open: the same arguments, errors, 10 s bound and descriptor, over Go `Node.DialForwarded`. The phone's CONNECT carries `Noli-Forwarded: 1`, so a server running 0.2.0-rc.8 or later puts `"forwarded": true` in its ingress preface and its application can refuse to grant anything on the phone's identity alone over that stream. An unforwarded dial carries the phone's identity: use it only for the requests the app makes and reads itself (for Noli, the session, update and descriptor exchange).
+- Release contract `mobile_c_abi: 2`, and `noli_mesh_abi_version()` returns 2. A host built against ABI 1 refuses this library, as the header requires. `desktop_ipc` stays 4 and `mesh_wire` stays 1: the mark reaches a server's application only when that server runs 0.2.0-rc.8 or later.
+- CI no longer runs the composed Rust RPC smoke: Noli 0.2 replaced the Rust server it built, and Noli 0.1.x refuses the ingress preface Mesh Core writes since 0.2.0-rc.2. No check against a real Noli host runs here.
+
 ## 0.2.0-rc.9
 
 - The release workflow can run its Apple Silicon jobs (verify, build, smoke) on a self-hosted runner: set the `APPLE_SILICON_RUNNER` repository variable to a JSON `runs-on` such as `["self-hosted","macOS","ARM64","noli-release"]`. Unset, they run on hosted `macos-15` as before. Pull requests never use it.

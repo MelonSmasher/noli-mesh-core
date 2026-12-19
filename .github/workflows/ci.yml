@@ -143,6 +143,6 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
         run: |
           python3 scripts/release/publish.py --dry-run
-          python3 scripts/release/mobile_consumer.py pin 0.0.0-dry-run "$GITHUB_SHA" 1 --platform ios --platform android --from dist > build-mobile.lock.json
+          python3 scripts/release/mobile_consumer.py pin 0.0.0-dry-run "$GITHUB_SHA" 2 --platform ios --platform android --from dist > build-mobile.lock.json
           python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json android build/consumer/android --from dist
           python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json ios build/consumer/ios --from dist --link-check

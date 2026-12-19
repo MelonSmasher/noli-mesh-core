@@ -5,6 +5,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +132,53 @@ func TestCHarnessExercisesEveryExport(t *testing.T) {
 	t.Logf("%s", output)
 	if err != nil {
 		t.Fatalf("harness failed: %v", err)
+	}
+}
+
+// The tests cannot reach a server through the exports (the loopback test
+// network lives in package mesh), so the source pins which node dial each
+// dial export makes: only the forwarded one marks its stream.
+func TestDialExportsCallTheirNodeDial(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"noli_mesh_dial": "(*mesh.Node).Dial", "noli_mesh_dial_forwarded": "(*mesh.Node).DialForwarded"}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || want[fn.Name.Name] == "" {
+			continue
+		}
+		var got string
+		if len(fn.Body.List) == 1 {
+			if ret, ok := fn.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+				if call, ok := ret.Results[0].(*ast.CallExpr); ok && types.ExprString(call.Fun) == "dialDescriptor" {
+					got = types.ExprString(call.Args[len(call.Args)-1])
+				}
+			}
+		}
+		if got != want[fn.Name.Name] {
+			t.Errorf("%s dials with %q, want %q", fn.Name.Name, got, want[fn.Name.Name])
+		}
+		delete(want, fn.Name.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing exports %v", want)
+	}
+	// And the shared body dials with the method it is given.
+	calls := 0
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "dialDescriptor" {
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				if call, ok := node.(*ast.CallExpr); ok && types.ExprString(call.Fun) == "dial" {
+					calls++
+				}
+				return true
+			})
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("dialDescriptor calls its dial parameter %d times, want 1", calls)
 	}
 }
 

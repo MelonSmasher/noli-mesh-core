@@ -26,7 +26,7 @@ import publish  # noqa: E402
 from mobile import MobileError  # noqa: E402
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-ABI = 1
+ABI = 2
 
 
 def header(abi=ABI):
@@ -122,10 +122,10 @@ class PackageTest(unittest.TestCase):
     def test_wrong_mobile_c_abi_is_rejected(self):
         for platform in mobile.PLATFORMS:
             manifest, archive = fixture(platform)
-            with self.subTest(platform=platform), self.assertRaisesRegex(MobileError, "mobile_c_abi 2"):
+            with self.subTest(platform=platform), self.assertRaisesRegex(MobileError, "mobile_c_abi %d" % (ABI + 1)):
                 check(platform, manifest, archive, abi=ABI + 1)
         # The packaged header, not just the manifest field, must declare it.
-        manifest, archive = fixture("android", edit=lambda files: files.update({mobile.HEADER: header(2)}))
+        manifest, archive = fixture("android", edit=lambda files: files.update({mobile.HEADER: header(ABI + 1)}))
         with self.assertRaisesRegex(MobileError, "header declares a different mobile_c_abi"):
             check("android", manifest, archive)
 
@@ -259,7 +259,7 @@ class ConsumerTest(unittest.TestCase):
 
     def test_lock_requiring_another_abi_or_target_is_rejected(self):
         self.lock["mobile_c_abi"] = ABI + 1
-        with self.assertRaisesRegex(MobileError, "mobile_c_abi 2"):
+        with self.assertRaisesRegex(MobileError, "mobile_c_abi %d" % (ABI + 1)):
             mobile_consumer.verify(self.lock, "android", self.source(mirror=self.mirror))
         self.lock["mobile_c_abi"] = ABI
         self.lock["platforms"]["ios"]["targets"] = ["ios-arm64", "ios-x86_64-simulator"]
