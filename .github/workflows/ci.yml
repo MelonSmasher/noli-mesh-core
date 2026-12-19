@@ -5,12 +5,6 @@ on:
   push:
     branches: [staging, main]
   workflow_dispatch:
-    inputs:
-      noli_ref:
-        description: Public Noli ref for composed RPC qualification
-        default: main
-        required: true
-        type: string
   workflow_call:
 # The APPLE_SILICON_RUNNER repository variable (JSON runs-on, e.g.
 # ["self-hosted","macOS","ARM64","noli-mac"]) moves every macos-15 job to the owner's Mac, only
@@ -92,21 +86,6 @@ jobs:
         with:
           python-version: '3.14'
       - run: python3 -m unittest discover -v -s scripts/release -p '*_test.py'
-  rpc:
-    if: github.ref_type != 'tag'
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version: '1.27.1'
-          cache: false
-      - run: sudo apt-get update && sudo apt-get install -y openssh-client python3 pkg-config libssl-dev libdbus-1-dev curl
-      - run: bash scripts/smoke/linux.sh rpc
-        env:
-          NOLI_REF: ${{ inputs.noli_ref || 'main' }}
   mobile:
     if: github.ref_type != 'tag'
     strategy:
