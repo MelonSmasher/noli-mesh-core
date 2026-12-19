@@ -1,5 +1,5 @@
 /*
- * Noli Mesh Core mobile C ABI (contract `mobile_c_abi` 1).
+ * Noli Mesh Core mobile C ABI (contract `mobile_c_abi` 2).
  *
  * A controller-only Noli mesh node for iOS (static c-archive) and Android
  * (c-shared library). The node can enrol, discover on request, pair outward and
@@ -62,7 +62,7 @@
 extern "C" {
 #endif
 
-#define NOLI_MESH_ABI_VERSION 1u
+#define NOLI_MESH_ABI_VERSION 2u
 
 /* noli_mesh_status_wait timeout: wait until the status changes or the handle
  * closes, with no timer in the library. */
@@ -370,6 +370,11 @@ int32_t noli_mesh_wait_ready(noli_mesh_handle handle, const char *instance_id, u
  * server key followed by an accepted CONNECT /v1/rpc; the descriptor carries
  * the RPC bytes in the clear, inside this process only.
  *
+ * The server may trust this stream as the phone itself and answer on its
+ * Mesh identity alone. Use it only for the requests the app makes and reads
+ * itself, which for Noli are the session, update and descriptor exchange.
+ * Anything bridged to a loopback port uses noli_mesh_dial_forwarded.
+ *
  * Descriptor: one end of an AF_UNIX SOCK_STREAM socketpair, blocking,
  * close-on-exec, SO_NOSIGPIPE on Darwin/iOS (Android processes ignore SIGPIPE
  * already). The caller owns it and must close it exactly once; set O_NONBLOCK
@@ -387,6 +392,20 @@ int32_t noli_mesh_wait_ready(noli_mesh_handle handle, const char *instance_id, u
  * there): do not retry that server until it is paired again. Offline,
  * stopping or unreachable servers return NOLI_MESH_E_UNAVAILABLE. */
 int32_t noli_mesh_dial(noli_mesh_handle handle, const char *instance_id, int32_t *out_fd, char *err, size_t err_len);
+
+/* noli_mesh_dial for a stream the app bridges to something other than
+ * itself, such as a loopback port any app on the device can open: one dial
+ * per accepted connection. The stream is marked forwarded (the server's
+ * ingress preface carries `"forwarded": true`), so the server's application
+ * can refuse to grant anything on this phone's identity alone over it: Noli
+ * refuses its identity-only paths there, such as /api/mesh/session.
+ * Arguments, errors, the 10 s bound and the descriptor are exactly
+ * noli_mesh_dial's.
+ *
+ * The mark reaches the server's application only when the server runs Mesh
+ * Core 0.2.0-rc.8 or later; an older server ignores it without saying so.
+ * Since ABI 2. */
+int32_t noli_mesh_dial_forwarded(noli_mesh_handle handle, const char *instance_id, int32_t *out_fd, char *err, size_t err_len);
 
 /* Clears status `state_reset` after the user has been told that this phone
  * has a new identity and must pair again. */

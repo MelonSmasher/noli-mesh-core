@@ -160,5 +160,5 @@ jobs:
           python-version: '3.14'
       - shell: bash
         run: |
-          python3 scripts/release/mobile_consumer.py pin "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" 1 --platform ${{ matrix.platform }} --cache build/release-cache > build-mobile.lock.json
+          python3 scripts/release/mobile_consumer.py pin "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" 2 --platform ${{ matrix.platform }} --cache build/release-cache > build-mobile.lock.json
           python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json ${{ matrix.platform }} build/release/${{ matrix.platform }} --cache build/release-cache ${{ matrix.link }}

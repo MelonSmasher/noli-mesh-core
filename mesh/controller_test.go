@@ -115,6 +115,13 @@ func dialFD(t *testing.T, h *Node, instanceID string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return bridgeFD(t, conn)
+}
+
+// bridgeFD hands a stream to a descriptor as the C ABI does, then sets 5 s
+// I/O timeouts on it so a broken test fails instead of hanging.
+func bridgeFD(t *testing.T, conn net.Conn) int {
+	t.Helper()
 	fd, err := fdbridge.Bridge(conn)
 	if err != nil {
 		t.Fatal(err)
@@ -359,6 +366,38 @@ func TestControllerPairsOutwardAndDialsOwnedDescriptor(t *testing.T) {
 	}
 	if len(c.Node.Status().Servers) != 1 {
 		t.Fatal("server revoke removed the phone's own pin")
+	}
+}
+
+// The phone's two dials as the C ABI makes them, a controller-only node's
+// stream bridged to a descriptor: noli_mesh_dial_forwarded (DialForwarded)
+// is marked in the server's ingress preface, and noli_mesh_dial (Dial) omits
+// the key.
+func TestControllerForwardedDescriptorIsMarkedInThePreface(t *testing.T) {
+	network := newNetwork()
+	ingress, prefaces := prefaceIngress(t)
+	server := startNode(t, network, "server", "", ingress)
+	c := startController(t, network, "phone")
+	pairController(t, c, server)
+	for _, forwarded := range []bool{false, true} {
+		dial := c.Node.Dial
+		if forwarded {
+			dial = c.Node.DialForwarded
+		}
+		conn, err := dial(server.Node.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fd := bridgeFD(t, conn)
+		if err := fdEcho(fd, []byte("rpc")); err != nil {
+			t.Fatal(err)
+		}
+		preface := nextPreface(t, prefaces)
+		mark, marked := preface["forwarded"]
+		if preface["controller_id"] != c.Node.id || marked != forwarded || (forwarded && mark != true) {
+			t.Fatalf("forwarded=%v dial: preface %v", forwarded, preface)
+		}
+		unix.Close(fd)
 	}
 }
 

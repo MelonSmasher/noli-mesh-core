@@ -464,6 +464,17 @@ int main(int argc, char **argv) {
 	fd = 7;
 	EXPECT(noli_mesh_dial(h, unknown_id, &fd, err, sizeof err), NOLI_MESH_E_STATE);
 	CHECK(fd == -1, "offline dial left a descriptor");
+	/* The forwarded dial has the same arguments, codes and descriptor rules. */
+	fd = 7;
+	EXPECT(noli_mesh_dial_forwarded(h, unknown_id, NULL, err, sizeof err), NOLI_MESH_E_INVALID_ARGUMENT);
+	EXPECT(noli_mesh_dial_forwarded(h, NULL, &fd, err, sizeof err), NOLI_MESH_E_INVALID_ARGUMENT);
+	CHECK(fd == -1, "failed forwarded dial left a descriptor");
+	fd = 7;
+	EXPECT(noli_mesh_dial_forwarded(h, upper_id, &fd, err, sizeof err), NOLI_MESH_E_INVALID_ARGUMENT);
+	CHECK(fd == -1, "failed forwarded dial left a descriptor");
+	fd = 7;
+	EXPECT(noli_mesh_dial_forwarded(h, unknown_id, &fd, err, sizeof err), NOLI_MESH_E_STATE);
+	CHECK(fd == -1 && err[0] != 0, "offline forwarded dial left a descriptor or no message");
 	EXPECT(noli_mesh_disconnect(h, err, sizeof err), NOLI_MESH_OK);
 
 	/* Status event stream: argument checks, the current snapshot, and no
@@ -590,6 +601,9 @@ int main(int argc, char **argv) {
 	EXPECT(noli_mesh_forget(h, unknown_id, err, sizeof err), NOLI_MESH_E_HANDLE);
 	EXPECT(noli_mesh_wait_ready(h, unknown_id, 0, err, sizeof err), NOLI_MESH_E_HANDLE);
 	EXPECT(noli_mesh_dial(h, unknown_id, &fd, err, sizeof err), NOLI_MESH_E_HANDLE);
+	fd = 7;
+	EXPECT(noli_mesh_dial_forwarded(h, unknown_id, &fd, err, sizeof err), NOLI_MESH_E_HANDLE);
+	CHECK(fd == -1, "closed-handle forwarded dial left a descriptor");
 	EXPECT(noli_mesh_set_network(h, "{}", err, sizeof err), NOLI_MESH_E_HANDLE);
 	EXPECT(noli_mesh_suspend(h, 0, err, sizeof err), NOLI_MESH_E_HANDLE);
 	EXPECT(noli_mesh_resume(h, err, sizeof err), NOLI_MESH_E_HANDLE);
