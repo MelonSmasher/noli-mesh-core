@@ -1,4 +1,4 @@
-// Command c is the Noli Mesh Core mobile C ABI (contract mobile_c_abi 1). It
+// Command c is the Noli Mesh Core mobile C ABI (contract mobile_c_abi 2). It
 // is built as an iOS c-archive and an Android c-shared library; the contract
 // is include/noli_mesh.h. Every export wraps a controller-only mesh.Node.
 //
@@ -36,6 +36,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,7 +50,7 @@ import (
 func main() {}
 
 const (
-	abiVersion       = 1
+	abiVersion       = 2
 	maxWaitReadyMS   = 60000
 	maxSuspendMS     = 60000
 	waitForever      = 0xFFFFFFFF
@@ -535,6 +536,21 @@ func noli_mesh_wait_ready(handle C.noli_mesh_handle, instanceID *C.noli_mesh_cch
 
 //export noli_mesh_dial
 func noli_mesh_dial(handle C.noli_mesh_handle, instanceID *C.noli_mesh_cchar, outFD *C.int32_t, err *C.char, errLen C.size_t) (code C.int32_t) {
+	return dialDescriptor(handle, instanceID, outFD, err, errLen, (*mesh.Node).Dial)
+}
+
+// The server's application learns the mark in its ingress preface, so it can
+// refuse to grant anything on the phone's identity alone over this stream.
+//
+//export noli_mesh_dial_forwarded
+func noli_mesh_dial_forwarded(handle C.noli_mesh_handle, instanceID *C.noli_mesh_cchar, outFD *C.int32_t, err *C.char, errLen C.size_t) (code C.int32_t) {
+	return dialDescriptor(handle, instanceID, outFD, err, errLen, (*mesh.Node).DialForwarded)
+}
+
+// dialDescriptor is both dial exports: the same checks, codes and descriptor,
+// over the node's plain or forwarded dial.
+func dialDescriptor(handle C.noli_mesh_handle, instanceID *C.noli_mesh_cchar, outFD *C.int32_t, err *C.char, errLen C.size_t,
+	dial func(*mesh.Node, string) (net.Conn, error)) (code C.int32_t) {
 	var failure error
 	defer finish(&code, err, errLen, codeUnavailable, &failure)
 	if outFD == nil {
@@ -551,7 +567,7 @@ func noli_mesh_dial(handle C.noli_mesh_handle, instanceID *C.noli_mesh_cchar, ou
 		return
 	}
 	defer release()
-	stream, failure := n.node.Dial(id)
+	stream, failure := dial(n.node, id)
 	if failure != nil {
 		return
 	}

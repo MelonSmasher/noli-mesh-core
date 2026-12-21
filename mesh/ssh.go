@@ -70,7 +70,7 @@ func (h *Node) DialSSH(instanceID string) (net.Conn, error) {
 	if h.controller {
 		return nil, ErrControllerOnly
 	}
-	return h.dialTunnelPath(instanceID, "/v1/ssh")
+	return h.dialTunnelPath(instanceID, "/v1/ssh", false)
 }
 
 func (h *Node) SSHInfo(instanceID string) (SSHInfo, error) {
@@ -110,6 +110,9 @@ func (h *Node) sshInfo(instanceID string) (SSHInfo, error) {
 	}
 	if response.StatusCode == http.StatusForbidden {
 		return info, ErrDenied
+	}
+	if response.StatusCode == sshRoleRefusal {
+		return info, ErrSSHNotGranted
 	}
 	if response.StatusCode != http.StatusOK {
 		return info, errors.New("SSH information is unavailable on the peer")

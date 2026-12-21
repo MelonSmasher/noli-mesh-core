@@ -381,7 +381,7 @@ def read_archive(data):
 
 
 def contracts(abi):
-    return {"desktop_ipc": None, "mesh_wire": 1, "state": 1, "mobile_c_abi": abi}
+    return {"desktop_ipc": None, "mesh_wire": 1, "state": 2, "mobile_c_abi": abi}
 
 
 def package(platform, version, tag, commit, abi, files, slices, toolchain, tailscale_version, pin, build, minimum=None):

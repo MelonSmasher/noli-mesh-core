@@ -152,7 +152,7 @@ func TestControlPermitRelease(t *testing.T) {
 			}
 			done := make(chan struct{})
 			go func() {
-				a.Node.controlConn(server, requests, tunnels, make(chan struct{}, maxControlContexts))
+				a.Node.controlConn(server, requests, tunnels, make(chan struct{}, maxControlContexts), make(chan struct{}, maxControlWaits))
 				close(done)
 			}()
 			client.SetDeadline(time.Now().Add(5 * time.Second))

@@ -73,10 +73,18 @@ func (h *Node) acceptTunnel(r *networkRun, w http.ResponseWriter, req *http.Requ
 		h.mu.Unlock()
 	}()
 	ingress.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, forwarded := req.Header[http.CanonicalHeaderKey(forwardedHeader)]
+	// Role and generation are the grant's at registration. set_role, revoke and
+	// a re-pair close every registered connection, so a live connection's role
+	// and generation are always current. Forwarded is omitted unless the
+	// controller marked this tunnel, so a host never reads a stray false.
 	preface := struct {
 		Version      int    `json:"version"`
 		ControllerID string `json:"controller_id"`
-	}{1, id}
+		Role         string `json:"role"`
+		Generation   string `json:"generation"`
+		Forwarded    bool   `json:"forwarded,omitempty"`
+	}{1, id, current.Role, current.Generation, forwarded}
 	if writeJSON(ingress, preface) != nil {
 		return
 	}
@@ -92,10 +100,14 @@ func (h *Node) acceptTunnel(r *networkRun, w http.ResponseWriter, req *http.Requ
 }
 
 func (h *Node) dialTunnel(instanceID string) (net.Conn, error) {
-	return h.dialTunnelPath(instanceID, "/v1/rpc")
+	return h.dialTunnelPath(instanceID, "/v1/rpc", false)
 }
 
-func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
+// forwardedHeader marks an RPC tunnel the controller bridges to something other
+// than itself. Its presence is the mark, whatever its value; SSH never sends it.
+const forwardedHeader = "Noli-Forwarded"
+
+func (h *Node) dialTunnelPath(instanceID, path string, forwarded bool) (net.Conn, error) {
 	r, err := h.currentRun()
 	if err != nil {
 		return nil, err
@@ -112,8 +124,9 @@ func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Everything but a 403: offline, stopping, busy, a dropped answer or a
-	// pairing that changed during the request. Retrying later may succeed.
+	// Everything but a 403, a 501 or a role refusal: offline, stopping, busy, a
+	// dropped answer or a pairing that changed during the request. Retrying
+	// later may succeed.
 	fail := func() (net.Conn, error) {
 		conn.Close()
 		h.untrack(conn)
@@ -122,10 +135,17 @@ func (h *Node) dialTunnelPath(instanceID, path string) (net.Conn, error) {
 		}
 		return nil, errors.New("peer did not open the RPC connection or is offline")
 	}
-	response, reader, err := request(conn, "CONNECT", path, nil)
-	if err == nil && response.StatusCode == http.StatusNotImplemented && path == "/v1/ssh" {
+	extra := ""
+	if forwarded && path == "/v1/rpc" {
+		extra = forwardedHeader + ": 1\r\n"
+	}
+	response, reader, err := requestWith(conn, "CONNECT", path, nil, extra)
+	if err == nil && path == "/v1/ssh" && (response.StatusCode == http.StatusNotImplemented || response.StatusCode == sshRoleRefusal) {
 		conn.Close()
 		h.untrack(conn)
+		if response.StatusCode == sshRoleRefusal {
+			return nil, ErrSSHNotGranted
+		}
 		return nil, ErrSSHUnsupported
 	}
 	// The answer arrived over TLS to the pinned server key, so a 403 is the
@@ -239,6 +259,39 @@ func (h *Node) revoke(id string) error {
 			p.view.State, p.view.Code = "rejected", ""
 			p.conn.Close()
 		}
+	}
+	return err
+}
+
+// setRole changes an incoming grant's role in place. The grant keeps its key,
+// request and generation. Live connections close so the controller reconnects
+// under the new role; setting the current role changes nothing.
+func (h *Node) setRole(id, role string) error {
+	if h.controller {
+		return ErrControllerOnly
+	}
+	if !approvableRole(role) {
+		return ErrInvalidRole
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old, exists := h.disk.Incoming[id]
+	if !exists {
+		return errors.New("incoming controller not found")
+	}
+	if old.Role == role {
+		return nil
+	}
+	grant := old
+	grant.Role = role
+	h.disk.Incoming[id] = grant
+	err := h.store.save(h.disk)
+	if err != nil && !stateSaveCommitted(err) {
+		h.disk.Incoming[id] = old
+		return err
+	}
+	for conn := range h.inbound[id] {
+		conn.Close()
 	}
 	return err
 }

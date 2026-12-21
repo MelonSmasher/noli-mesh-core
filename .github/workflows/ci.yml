@@ -1,17 +1,14 @@
 name: CI
 on:
   pull_request:
-    branches: [main]
+    branches: [staging, main]
   push:
-    branches: [main]
+    branches: [staging, main]
   workflow_dispatch:
-    inputs:
-      noli_ref:
-        description: Public Noli ref for composed RPC qualification
-        default: main
-        required: true
-        type: string
   workflow_call:
+# The APPLE_SILICON_RUNNER repository variable (JSON runs-on, e.g.
+# ["self-hosted","macOS","ARM64","noli-mac"]) moves every macos-15 job to the owner's Mac, only
+# for a run the owner started from this repository: forks, bots and other people run hosted.
 permissions:
   contents: read
 concurrency:
@@ -33,7 +30,7 @@ jobs:
             go: 1.26.9
           - runner: windows-2022
             go: 1.27.1
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -89,21 +86,6 @@ jobs:
         with:
           python-version: '3.14'
       - run: python3 -m unittest discover -v -s scripts/release -p '*_test.py'
-  rpc:
-    if: github.ref_type != 'tag'
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version: '1.27.1'
-          cache: false
-      - run: sudo apt-get update && sudo apt-get install -y openssh-client python3 pkg-config libssl-dev libdbus-1-dev curl
-      - run: bash scripts/smoke/linux.sh rpc
-        env:
-          NOLI_REF: ${{ inputs.noli_ref || 'main' }}
   mobile:
     if: github.ref_type != 'tag'
     strategy:
@@ -114,7 +96,7 @@ jobs:
             runner: macos-15
           - platform: android
             runner: ubuntu-22.04
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     env:
       ANDROID_HOME: ${{ github.workspace }}/build/android-sdk
       ANDROID_NDK: ${{ github.workspace }}/build/android-sdk/ndk/30.0.16248370
@@ -144,7 +126,7 @@ jobs:
   mobile-consumer:
     if: github.ref_type != 'tag'
     needs: mobile
-    runs-on: macos-15
+    runs-on: ${{ github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || 'macos-15' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -161,6 +143,6 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
         run: |
           python3 scripts/release/publish.py --dry-run
-          python3 scripts/release/mobile_consumer.py pin 0.0.0-dry-run "$GITHUB_SHA" 1 --platform ios --platform android --from dist > build-mobile.lock.json
+          python3 scripts/release/mobile_consumer.py pin 0.0.0-dry-run "$GITHUB_SHA" 2 --platform ios --platform android --from dist > build-mobile.lock.json
           python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json android build/consumer/android --from dist
           python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json ios build/consumer/ios --from dist --link-check

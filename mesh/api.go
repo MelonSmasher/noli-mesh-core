@@ -37,9 +37,9 @@ var (
 	ErrPairingLimit     = errors.New("too many pairing requests; wait for expiry")
 	ErrServerNotReady   = errors.New("paired server is not reachable yet")
 	ErrPairingNotActive = errors.New("pairing request is not active")
-	// ErrInvalidRole: approval needs a controller role from the closed set
-	// RoleControl, RoleControlFleetSync.
-	ErrInvalidRole = errors.New("approval needs controller role control or control_fleet_sync")
+	// ErrInvalidRole: approval and SetRole need a controller role from the
+	// closed set RoleControl, RoleControlFleetSync, RoleControlNoSSH.
+	ErrInvalidRole = errors.New("controller role must be control, control_fleet_sync or control_no_ssh")
 	// ErrSuspendIncomplete: the embedded node did not stop within Suspend's
 	// deadline. It keeps stopping; the next Resume, Enable, Logout or Close
 	// waits for it.
@@ -47,6 +47,11 @@ var (
 	// ErrSSHUnsupported: the paired server runs on a platform whose helper
 	// has no SSH execution (Windows). The server answers 501 to SSH routes.
 	ErrSSHUnsupported = errors.New("the paired server's operating system does not support SSH")
+	// ErrSSHNotGranted: the paired server holds a grant for this controller
+	// whose role excludes SSH (RoleControlNoSSH) and answers SSH routes 409.
+	// The grant still allows RPC, so pairing again with the same role is not
+	// the remedy; only the server's owner can grant another role.
+	ErrSSHNotGranted = errors.New("the paired server does not allow SSH for this device")
 	// ErrDenied: the paired server answered the tunnel request but refused
 	// this controller (HTTP 403): it holds no grant for this key, because it
 	// revoked it or never approved it. Retrying cannot succeed; only pairing
@@ -106,15 +111,28 @@ func (h *Node) DecidePair(requestID, decision string) error {
 }
 
 // ApprovePair approves a pending incoming request with the host's chosen role
-// (RoleControl or RoleControlFleetSync). Confirmation by the controller then
-// stores the grant with this request's ID and role, replacing any older grant
-// for the same controller without inheriting its role.
+// (RoleControl, RoleControlFleetSync or RoleControlNoSSH). Confirmation by the
+// controller then stores the grant with this request's ID and role, replacing
+// any older grant for the same controller without inheriting its role.
 func (h *Node) ApprovePair(requestID, role string) error {
 	return h.decidePair(requestID, "approve", role)
 }
+
+// SetRole changes an existing incoming grant's role (RoleControl,
+// RoleControlFleetSync or RoleControlNoSSH) without pairing again. The
+// controller's live connections close, so the new role applies at once.
+func (h *Node) SetRole(id, role string) error            { return h.setRole(id, role) }
 func (h *Node) Revoke(id string) error                   { return h.revoke(id) }
 func (h *Node) Forget(id string) error                   { return h.forget(id) }
 func (h *Node) Dial(instanceID string) (net.Conn, error) { return h.dialTunnel(instanceID) }
+
+// DialForwarded is Dial for a tunnel the caller bridges to something other
+// than itself, such as a loopback port any local program can open. The server
+// learns it in the ingress preface (`"forwarded": true`), so it can refuse to
+// grant anything on this device's identity alone over that tunnel.
+func (h *Node) DialForwarded(instanceID string) (net.Conn, error) {
+	return h.dialTunnelPath(instanceID, "/v1/rpc", true)
+}
 
 // WaitServer returns nil once the paired server's tailnet node is in this
 // node's network map and reported online by control. A node reports "online"

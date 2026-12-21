@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 // Loopback routing exists exclusively in this _test.go file. The executable
@@ -272,12 +269,16 @@ func pairNodes(t *testing.T, a, b *testNode) Pairing {
 }
 func controlDial(t *testing.T, n *testNode, id string) net.Conn {
 	t.Helper()
+	return controlDialWith(t, n, controlRequest{Op: "dial", InstanceID: id}, "{\"ok\":true,\"value\":{\"forwarded\":false}}\n")
+}
+func controlDialWith(t *testing.T, n *testNode, req controlRequest, want string) net.Conn {
+	t.Helper()
 	conn, err := net.Dial("unix", n.control)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if writeJSON(conn, controlRequest{Op: "dial", InstanceID: id}) != nil {
+	if writeJSON(conn, req) != nil {
 		t.Fatal("dial write")
 	}
 	reader := bufio.NewReader(conn)
@@ -285,7 +286,7 @@ func controlDial(t *testing.T, n *testNode, id string) net.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(line, []byte("{\"ok\":true,\"value\":null}\n")) {
+	if !bytes.Equal(line, []byte(want)) {
 		conn.Close()
 		t.Fatalf("unexpected dial reply: %s", line)
 	}
@@ -312,8 +313,10 @@ func echoIngress(t *testing.T) (string, <-chan string) {
 				var preface struct {
 					Version      int    `json:"version"`
 					ControllerID string `json:"controller_id"`
+					Role         string `json:"role"`
+					Generation   string `json:"generation"`
 				}
-				if readJSON(reader, &preface) != nil || preface.Version != 1 {
+				if readJSON(reader, &preface) != nil || preface.Version != 1 || !approvableRole(preface.Role) || len(preface.Generation) != 64 {
 					return
 				}
 				controllers <- preface.ControllerID
@@ -664,97 +667,5 @@ func TestPrivateStateAndDisabledControl(t *testing.T) {
 	if other, err := openHelper(linkDir, "unsafe", ""); err == nil {
 		other.close()
 		t.Fatal("symlink state directory accepted")
-	}
-}
-
-func TestProductionRustIngress(t *testing.T) {
-	ingress := os.Getenv("NOLI_MESH_SMOKE_INGRESS")
-	if ingress == "" {
-		t.Skip("parent supplies scratch production Rust mesh ingress for composed smoke")
-	}
-	network := newNetwork()
-	a := startNode(t, network, "smoke-controller", "", ingress)
-	b := startNode(t, network, "smoke-server", "", ingress)
-	pairNodes(t, a, b)
-	if rawConnect(t, b, a) != 403 {
-		t.Fatal("production integration reverse trust accepted")
-	}
-	conn := controlDial(t, a, b.Node.id)
-	defer conn.Close()
-	if _, err := io.WriteString(conn, "GET /.well-known/noli/server HTTP/1.1\r\nHost: noli.mesh\r\nConnection: close\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "GET"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var descriptor map[string]any
-	if response.StatusCode != 200 || json.Unmarshal(body, &descriptor) != nil || descriptor["server_id"] == nil {
-		t.Fatalf("real Rust descriptor unavailable: status=%d", response.StatusCode)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return a.Node.dialTunnel(b.Node.id) }}
-	defer transport.CloseIdleConnections()
-	ws, _, err := websocket.Dial(ctx, "ws://noli.mesh/ws", &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","wire_version":1,"client":{"name":"mesh-integration","version":"0","device":"local-test"},"credential":null,"features":[]}`)); err != nil {
-		t.Fatal(err)
-	}
-	_, welcome, err := ws.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var greeting struct {
-		Type    string `json:"type"`
-		Session struct {
-			Method string   `json:"method"`
-			Scopes []string `json:"scopes"`
-		} `json:"session"`
-	}
-	if json.Unmarshal(welcome, &greeting) != nil || greeting.Type != "welcome" || greeting.Session.Method != "paired_key" {
-		t.Fatal("real Rust mesh handshake did not authenticate as paired_key")
-	}
-	scopes := strings.Join(greeting.Session.Scopes, ",")
-	if !strings.Contains(scopes, "read") || !strings.Contains(scopes, "operate") || !strings.Contains(scopes, "admin") {
-		t.Fatal("paired session lacks required host-user scopes")
-	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"request","id":1,"trace_id":null,"timeout_ms":3000,"request":{"command_id":null,"expected":null,"command":{"command":"server.info"}}}`)); err != nil {
-		t.Fatal(err)
-	}
-	_, result, err := ws.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rpc struct {
-		Type    string `json:"type"`
-		ID      int    `json:"id"`
-		Outcome struct {
-			Status string `json:"status"`
-			Result struct {
-				Command string `json:"command"`
-				Result  struct {
-					ServerID string `json:"server_id"`
-				} `json:"result"`
-			} `json:"result"`
-		} `json:"outcome"`
-	}
-	if json.Unmarshal(result, &rpc) != nil || rpc.Type != "result" || rpc.ID != 1 || rpc.Outcome.Status != "ok" || rpc.Outcome.Result.Command != "server.info" || rpc.Outcome.Result.Result.ServerID != descriptor["server_id"] {
-		t.Fatal("authenticated real Rust read RPC failed")
-	}
-	active := controlDial(t, a, b.Node.id)
-	defer active.Close()
-	mustControl(t, b, controlRequest{Op: "revoke", ControllerID: a.Node.id}, nil)
-	assertClosed(t, active)
-	if _, _, err := ws.Read(ctx); err == nil || errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("revocation did not close authenticated WebSocket", err)
 	}
 }

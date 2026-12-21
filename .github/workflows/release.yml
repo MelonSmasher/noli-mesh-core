@@ -58,7 +58,8 @@ jobs:
           - target: android
             runner: ubuntu-22.04
             go: 1.27.1
-    runs-on: ${{ matrix.runner }}
+    # APPLE_SILICON_RUNNER (see ci.yml) moves the macos-15 jobs to the owner's Mac for the owner's own run.
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     env:
       ANDROID_HOME: ${{ github.workspace }}/build/android-sdk
       ANDROID_NDK: ${{ github.workspace }}/build/android-sdk/ndk/30.0.16248370
@@ -124,7 +125,8 @@ jobs:
             runner: ubuntu-22.04-arm
           - target: windows-amd64
             runner: windows-2022
-    runs-on: ${{ matrix.runner }}
+    # APPLE_SILICON_RUNNER (see ci.yml) moves the macos-15 jobs to the owner's Mac for the owner's own run.
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -147,7 +149,8 @@ jobs:
           - platform: android
             runner: ubuntu-22.04
             link: ''
-    runs-on: ${{ matrix.runner }}
+    # APPLE_SILICON_RUNNER (see ci.yml) moves the macos-15 jobs to the owner's Mac for the owner's own run.
+    runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -157,5 +160,5 @@ jobs:
           python-version: '3.14'
       - shell: bash
         run: |
-          python3 scripts/release/mobile_consumer.py pin "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" 1 --platform ${{ matrix.platform }} --cache build/release-cache > build-mobile.lock.json
+          python3 scripts/release/mobile_consumer.py pin "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" 2 --platform ${{ matrix.platform }} --cache build/release-cache > build-mobile.lock.json
           python3 scripts/release/mobile_consumer.py fetch build-mobile.lock.json ${{ matrix.platform }} build/release/${{ matrix.platform }} --cache build/release-cache ${{ matrix.link }}

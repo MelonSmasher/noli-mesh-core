@@ -110,3 +110,54 @@ func TestGrantedRoutesAnswer503NotForbiddenWhileOffline(t *testing.T) {
 		}
 	}
 }
+
+// A chat-only grant (RoleControlNoSSH) gets sshRoleRefusal from both SSH routes,
+// online or not, on every platform: never 403, which controllers read as "no
+// grant, pair again". A control grant never gets it.
+func TestSSHRoutesRefuseChatOnlyRoleWithoutForbidden(t *testing.T) {
+	_, der, err := makeIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki := cert.RawSubjectPublicKeyInfo
+	current, ended := &networkRun{}, &networkRun{}
+	h := &Node{state: "online", run: current, disk: diskState{Enabled: true, Incoming: map[string]incomingGrant{}}}
+	routes := map[string]func(*networkRun, http.ResponseWriter, *http.Request){
+		"/v1/ssh-info": h.acceptSSHInfo,
+		"/v1/ssh":      h.acceptSSH,
+	}
+	call := func(path string, r *networkRun) int {
+		method := http.MethodGet
+		if path == "/v1/ssh" {
+			method = http.MethodConnect
+		}
+		req := httptest.NewRequest(method, path, nil)
+		req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+		recorder := httptest.NewRecorder()
+		routes[path](r, recorder, req)
+		return recorder.Code
+	}
+	if sshRoleRefusal == http.StatusForbidden {
+		t.Fatal("the role refusal must differ from 403")
+	}
+	h.disk.Incoming[fingerprint(spki)] = incomingGrant{Controller: Controller{Role: RoleControlNoSSH}, SPKI: spki}
+	for path := range routes {
+		for _, r := range []*networkRun{current, ended} {
+			if got := call(path, r); got != sshRoleRefusal {
+				t.Fatalf("%s for a chat-only grant: status %d, want %d", path, got, sshRoleRefusal)
+			}
+		}
+	}
+	for _, role := range []string{RoleControl, RoleControlFleetSync} {
+		h.disk.Incoming[fingerprint(spki)] = incomingGrant{Controller: Controller{Role: role}, SPKI: spki}
+		for path := range routes {
+			if got := call(path, current); got == sshRoleRefusal || got == http.StatusForbidden {
+				t.Fatalf("%s for a %s grant: status %d", path, role, got)
+			}
+		}
+	}
+}

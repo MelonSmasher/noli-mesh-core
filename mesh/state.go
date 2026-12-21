@@ -18,14 +18,17 @@ type PairedServer struct {
 
 // Controller roles a host chooses when it approves an incoming pairing
 // (noli-mobile#16 Q32). The set is closed: state holding any other role is
-// unreadable, and a new role is a desktop IPC contract change.
+// unreadable, and a new role is a desktop IPC and state contract change.
+// RoleControlNoSSH ("chat only") grants everything RoleControl does except SSH:
+// the SSH routes refuse it with sshRoleRefusal, never 403.
 const (
 	RoleControl          = "control"
 	RoleControlFleetSync = "control_fleet_sync"
+	RoleControlNoSSH     = "control_no_ssh"
 )
 
 func approvableRole(role string) bool {
-	return role == RoleControl || role == RoleControlFleetSync
+	return role == RoleControl || role == RoleControlFleetSync || role == RoleControlNoSSH
 }
 
 type Controller struct {
@@ -181,11 +184,24 @@ func decodeState(data []byte) (diskState, error) {
 			return diskState{}, ErrStateUnreadable
 		}
 	}
+	// Peers seen but never paired are not remembered across a restart.
 	for id, peer := range state.Peers {
+		if !state.pairedWith(peer.InstanceID) {
+			delete(state.Peers, id)
+			continue
+		}
 		peer.Online = false
 		state.Peers[id] = peer
 	}
 	return state, nil
+}
+
+// pairedWith reports whether this node holds a grant in either direction for
+// the application identity instanceID.
+func (s *diskState) pairedWith(instanceID string) bool {
+	_, outgoing := s.Outgoing[instanceID]
+	_, incoming := s.Incoming[instanceID]
+	return outgoing || incoming
 }
 
 // loadSealed opens protected state. Only a definitive missing key or absent
