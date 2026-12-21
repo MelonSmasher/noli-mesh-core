@@ -14,11 +14,13 @@ The first release since 0.1.0, with the same code as 0.2.0-rc.10. The release ca
 - Mobile C ABI `noli_mesh_dial_forwarded` is the forwarded dial for a stream the app bridges to something other than itself. `noli_mesh_dial` is only for the requests the app makes and reads itself.
 - Discovery:
   - It runs as soon as a run comes online, and probes paired servers first. Paired servers no longer show offline for about 30 s after each start.
+  - A discover on a run that isn't online yet returns `ErrOffline` (`NOLI_MESH_E_STATE` on mobile) instead of probing.
   - `status.peers` lists only peers that are available or paired.
 - The release workflow can run its Apple Silicon jobs on a self-hosted runner (`APPLE_SILICON_RUNNER`).
 - Release contracts are `desktop_ipc: 4`, `state: 2` and `mobile_c_abi: 2`. `mesh_wire` stays 1. Compatibility with older versions:
   - Mesh Core 0.1.0 refuses state that holds a `control_no_ssh` grant.
   - An older helper refuses `status_wait`, `set_role` and `forwarded`.
+  - A 0.1.0 host ignores the forwarded mark without saying so, because `mesh_wire` stays 1. A host's application sees `"forwarded": true` only when both machines run 0.2.0.
   - A host built against mobile ABI 1 refuses this library.
   - Noli 0.1.x refuses the ingress preface this release writes.
 
