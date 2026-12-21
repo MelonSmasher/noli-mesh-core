@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0
+
+The first release since 0.1.0, with the same code as 0.2.0-rc.10. The release candidates below describe each change in full.
+
+- Desktop IPC: `status_wait` returns as soon as the status changes. `set_role` changes an incoming grant's role without pairing again. `dial` takes `forwarded: true` for a tunnel the controller bridges to something other than itself.
+- Controller role `control_no_ssh` ("chat only"). SSH routes answer such a grant `409 Conflict`, and controllers report `ErrSSHNotGranted`.
+- The RPC ingress preface carries the grant's `role` and `generation`, and `"forwarded": true` on a forwarded tunnel. With them, a host can:
+  - bound each live connection by its current role;
+  - bind the credentials it issues to the grant;
+  - refuse to grant anything on the controller's identity alone over a forwarded tunnel.
+- Changing a role or pairing again closes the controller's live connections, as revoking does.
+- Mobile C ABI `noli_mesh_dial_forwarded` is the forwarded dial for a stream the app bridges to something other than itself. `noli_mesh_dial` is only for the requests the app makes and reads itself.
+- Discovery:
+  - It runs as soon as a run comes online, and probes paired servers first. Paired servers no longer show offline for about 30 s after each start.
+  - `status.peers` lists only peers that are available or paired.
+- The release workflow can run its Apple Silicon jobs on a self-hosted runner (`APPLE_SILICON_RUNNER`).
+- Release contracts are `desktop_ipc: 4`, `state: 2` and `mobile_c_abi: 2`. `mesh_wire` stays 1. Compatibility with older versions:
+  - Mesh Core 0.1.0 refuses state that holds a `control_no_ssh` grant.
+  - An older helper refuses `status_wait`, `set_role` and `forwarded`.
+  - A host built against mobile ABI 1 refuses this library.
+  - Noli 0.1.x refuses the ingress preface this release writes.
+
 ## 0.2.0-rc.10
 
 - Mobile C ABI `noli_mesh_dial_forwarded` is `noli_mesh_dial` for a stream the app bridges to something other than itself, such as a loopback port any app on the phone can open: the same arguments, errors, 10 s bound and descriptor, over Go `Node.DialForwarded`. The phone's CONNECT carries `Noli-Forwarded: 1`, so a server running 0.2.0-rc.8 or later puts `"forwarded": true` in its ingress preface and its application can refuse to grant anything on the phone's identity alone over that stream. An unforwarded dial carries the phone's identity: use it only for the requests the app makes and reads itself (for Noli, the session, update and descriptor exchange).
