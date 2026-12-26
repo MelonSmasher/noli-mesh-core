@@ -4,13 +4,8 @@ import (
 	"bytes"
 	"net"
 	"net/http"
-	"os"
 	"time"
 )
-
-// errSSHExecutionUnavailable is the 501 body of SSH routes on a host without
-// SSH execution; controllers map the status to ErrSSHUnsupported.
-const errSSHExecutionUnavailable = "SSH execution is unavailable on this host's operating system"
 
 func (h *Node) incomingSSHAllowed(r *networkRun, spki []byte) bool {
 	return h.sshRefusal(r, spki) == 0
@@ -64,11 +59,7 @@ func (h *Node) acceptSSH(r *networkRun, w http.ResponseWriter, req *http.Request
 	if refuseSSH(w, refusal) {
 		return
 	}
-	if !sshExecution {
-		http.Error(w, errSSHExecutionUnavailable, http.StatusNotImplemented)
-		return
-	}
-	if h.host == nil || os.Geteuid() == 0 {
+	if h.host == nil || privilegedProcess() {
 		http.Error(w, "SSH requires an unprivileged Noli user", http.StatusServiceUnavailable)
 		return
 	}

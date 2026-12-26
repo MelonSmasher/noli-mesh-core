@@ -44,8 +44,8 @@ var (
 	// deadline. It keeps stopping; the next Resume, Enable, Logout or Close
 	// waits for it.
 	ErrSuspendIncomplete = errors.New("embedded Tailscale is still stopping")
-	// ErrSSHUnsupported: the paired server runs on a platform whose helper
-	// has no SSH execution (Windows). The server answers 501 to SSH routes.
+	// ErrSSHUnsupported: the paired server's helper has no SSH execution and
+	// answers 501 to SSH routes, as Windows helpers before 0.2.1 do.
 	ErrSSHUnsupported = errors.New("the paired server's operating system does not support SSH")
 	// ErrSSHNotGranted: the paired server holds a grant for this controller
 	// whose role excludes SSH (RoleControlNoSSH) and answers SSH routes 409.

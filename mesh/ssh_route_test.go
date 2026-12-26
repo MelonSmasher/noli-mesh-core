@@ -8,12 +8,9 @@ import (
 	"testing"
 )
 
-// SSH routes check the incoming grant first, then whether this platform can
-// execute SSH at all. Windows answers a granted controller 501, which it maps to
-// ErrSSHUnsupported; other platforms reach the host checks (503 without a host).
-// This test drives the handlers directly, so it also runs on Windows, where the
-// rest of this package's suite (built on the Unix-socket control harness) does not.
-func TestSSHRoutesRefuseByGrantThenPlatform(t *testing.T) {
+// SSH routes check the incoming grant first, then whether this node can run
+// sessions at all (503 without a host), on every platform.
+func TestSSHRoutesRefuseByGrantThenHost(t *testing.T) {
 	_, der, err := makeIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -46,17 +43,9 @@ func TestSSHRoutesRefuseByGrantThenPlatform(t *testing.T) {
 		}
 	}
 	h.disk.Incoming[fingerprint(spki)] = incomingGrant{SPKI: spki}
-	want := http.StatusServiceUnavailable
-	if !sshExecution {
-		want = http.StatusNotImplemented
-	}
 	for path := range routes {
-		recorder := call(path)
-		if recorder.Code != want {
-			t.Fatalf("%s with a grant: status %d, want %d", path, recorder.Code, want)
-		}
-		if !sshExecution && recorder.Body.String() != errSSHExecutionUnavailable+"\n" {
-			t.Fatalf("%s: body %q", path, recorder.Body.String())
+		if got := call(path).Code; got != http.StatusServiceUnavailable {
+			t.Fatalf("%s with a grant: status %d, want 503", path, got)
 		}
 	}
 }

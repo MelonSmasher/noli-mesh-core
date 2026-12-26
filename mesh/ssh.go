@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -47,11 +46,7 @@ func (h *Node) acceptSSHInfo(r *networkRun, w http.ResponseWriter, req *http.Req
 	if refuseSSH(w, refusal) {
 		return
 	}
-	if !sshExecution {
-		http.Error(w, errSSHExecutionUnavailable, http.StatusNotImplemented)
-		return
-	}
-	if h.host == nil || os.Geteuid() == 0 {
+	if h.host == nil || privilegedProcess() {
 		http.Error(w, "SSH requires an unprivileged Noli user", http.StatusServiceUnavailable)
 		return
 	}
