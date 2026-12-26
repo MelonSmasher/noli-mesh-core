@@ -8,7 +8,7 @@ Public source and releases: [MelonSmasher/noli-mesh-core](https://github.com/Mel
 
 - `mesh/`: identity, pinned TLS 1.3, pairing, directional grants, persisted state/reset recovery, connection registries, userspace tsnet lifecycle and authenticated dialing.
 - `internal/desktop/`: private control IPC (Unix sockets; current-user named pipes on Windows), Rust RPC ingress adapter, environment isolation and owner-stdin/signal supervision.
-- `internal/sshhost/`: desktop SSH handshake, sessions, PTY, SFTP and constrained forwarding, on Unix. Not in the production `mesh` import graph.
+- `internal/sshhost/`: desktop SSH handshake, sessions, terminals, SFTP and constrained forwarding, on Unix and Windows. Not in the production `mesh` import graph.
 - `internal/winsec/`: Windows SIDs, owner-only security descriptors, handle-based owner/DACL checks, identification-only opens and handle-based deletion for the helper's state and pipes.
 - `cmd/noli-mesh/`: desktop/headless executable. CLI and control JSON retain Noli's existing contract.
 - `bindings/c/`: the mobile C ABI (`noli_mesh.h`, contract `mobile_c_abi` 2) over a controller-only node with protected state, built as an iOS c-archive and an Android c-shared library.
@@ -30,7 +30,15 @@ Desktop IPC `status_wait` (`{"op":"status_wait","after_seq":N,"timeout_ms":T}`) 
 
 The SSH client API (`DialSSH`, `SSHInfo`) and the SSH metadata endpoint are desktop-only. iOS and Android builds omit them, so `golang.org/x/crypto/ssh` is not in the mobile library.
 
-The Windows helper has no SSH execution (no ConPTY session host). After the incoming-grant check, its `/v1/ssh` and `/v1/ssh-info` routes answer `501 Not Implemented`, and a controller's `DialSSH`/`SSHInfo` return `ErrSSHUnsupported`. A Windows helper can still dial SSH to a Unix server.
+A Windows helper serves SSH from 0.2.1, with the same built-in server as on Unix: Windows' OpenSSH Server is neither needed nor used. Helpers before it answer both SSH routes `501 Not Implemented` after the incoming-grant check, and a controller's `DialSSH`/`SSHInfo` then return `ErrSSHUnsupported`. No contract changed, so older controllers reach a newer Windows helper as they are. What differs from Unix:
+
+- **Shell.** Commands run as `cmd.exe /d /s /c "<command>"` with the command string untouched, and a session without a command is a plain `cmd.exe`. That is the shell Windows' own SSH server uses, so it is what `scp` and editors' remote support write their commands for, and every Windows has it. An administrator's `DefaultShell` and `DefaultShellCommandOption` in `HKLM\SOFTWARE\OpenSSH`, the settings Windows documents for SSH, choose another shell; it gets the command as one argument after `-c`. `/d` skips cmd's AutoRun, whose output would corrupt a file copy.
+- **Terminal.** A PTY is a pseudo console (ConPTY), always UTF-8 on the wire. Windows 10 before 1809 and Server 2016 have none: they refuse the PTY request and still run commands. Terminal modes have no equivalent and are ignored, and closing stdin doesn't end a terminal session. Without a terminal, stdin, stdout and stderr are three pipes, and cmd's own commands write in the system's OEM code page.
+- **Processes.** Every process of a session is in a job object from its creation, with no breakaway, and ends when the session's first process exits, the session closes, the grant goes or the helper dies. A detached daemon survives its session on Unix; here nothing does, except what another service starts on the session's behalf (a scheduled task, WMI).
+- **Identity.** Sessions run with the helper's own token, which is never elevated, in the user's profile folder. Their environment is built from the registry as at sign-in (`CreateEnvironmentBlock`), not from the helper's, plus the few names a client may set on any platform.
+- **SFTP** is the same in-process server. It takes a drive's path as `/C:/x`, `C:/x` or `C:\x`; `/` is the root of the drive the helper runs on.
+- **Signals.** `TERM`, `KILL`, `HUP` and `QUIT` end the session and are reported as its exit signal. Others are refused; in a terminal Ctrl+C works as input.
+- **Forwarding** is loopback TCP only. Unix sockets are refused.
 
 The embedded node's LocalAPI client sends no credentials (`OmitAuth`). tsnet's in-memory LocalAPI needs none, and a client that sends them forks `lsof` on macOS for every request, which hung `Logout` and shutdown when a child stalled before exec under load. `TestEmbeddedLocalAPIStartsNoProcesses` fails if start, status, WhoIs or logout starts `lsof`.
 
@@ -115,7 +123,7 @@ go build -o /tmp/noli-mesh ./cmd/noli-mesh
 /tmp/noli-mesh --version
 ```
 
-Run tests as an unprivileged user with OpenSSH and SFTP clients installed. SSH execution intentionally refuses root. CI checks macOS arm64, macOS x86_64, Linux amd64/arm64 and Windows amd64/arm64. Verification-job artifacts expire; tagged releases use GitHub Releases described below.
+Run tests as an unprivileged user with OpenSSH and SFTP clients installed. SSH execution intentionally refuses root, and on Windows an elevated process. CI checks macOS arm64, macOS x86_64, Linux amd64/arm64 and Windows amd64/arm64. Verification-job artifacts expire; tagged releases use GitHub Releases described below.
 
 On Windows (no cgo, so the mobile `bindings/c` package is left out), as a non-elevated user:
 
@@ -127,7 +135,7 @@ go build -o noli-mesh.exe ./cmd/noli-mesh
 python scripts/release/smoke.py --local noli-mesh.exe
 ```
 
-The `mesh` suite drives nodes through a Unix-socket control harness, so on Windows only its platform tests run (private state, the store lock, the SSH routes); the named-pipe IPC tests are in `internal/desktop`.
+On Windows the `mesh` suite runs its platform tests (private state, the store lock) and its SSH tests, which reach a real session host over real pairing and TLS, with a Go client and with Windows' own `ssh.exe`, `sftp.exe` and `scp.exe`. The rest of the suite is Unix-only, and the named-pipe IPC tests are in `internal/desktop`. In an elevated process, as on hosted runners, the SSH tests run in a second process with a standard user's token (`TestStandardUserSSH`), because sessions refuse to run elevated.
 
 The darwin-amd64 helper builds with Go 1.26.9, not Go 1.27, because Go 1.27 requires macOS 13 and Intel Macs such as the 2015 MacBook Pro cannot run anything later than macOS 12. `GO_FLOOR` in `scripts/release/build.py` pins that toolchain; Actions setup-go installs it on the Intel runner. `go.mod` keeps `go 1.27.1` for every other build. For the floor build, `build.py modfile darwin-amd64` writes `build/go-floor/go.mod`: the same requirements and `go.sum`, with only the `go` line lowered. Tailscale v1.102.5 itself requires only Go 1.26.6. To run the Intel verification suite (the hosted runner is macos-15-intel, not a macOS 12 qualification host):
 
