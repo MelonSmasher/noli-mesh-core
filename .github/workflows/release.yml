@@ -52,6 +52,9 @@ jobs:
           - target: windows-amd64
             runner: ubuntu-22.04
             go: 1.27.1
+          - target: windows-arm64
+            runner: ubuntu-22.04
+            go: 1.27.1
           - target: ios
             runner: macos-15
             go: 1.27.1
@@ -125,6 +128,8 @@ jobs:
             runner: ubuntu-22.04-arm
           - target: windows-amd64
             runner: windows-2022
+          - target: windows-arm64
+            runner: windows-11-arm
     # APPLE_SILICON_RUNNER (see ci.yml) moves the macos-15 jobs to the owner's Mac for the owner's own run.
     runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     steps:

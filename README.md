@@ -115,7 +115,7 @@ go build -o /tmp/noli-mesh ./cmd/noli-mesh
 /tmp/noli-mesh --version
 ```
 
-Run tests as an unprivileged user with OpenSSH and SFTP clients installed. SSH execution intentionally refuses root. CI checks macOS arm64, macOS x86_64, Linux amd64/arm64 and Windows amd64. Verification-job artifacts expire; tagged releases use GitHub Releases described below.
+Run tests as an unprivileged user with OpenSSH and SFTP clients installed. SSH execution intentionally refuses root. CI checks macOS arm64, macOS x86_64, Linux amd64/arm64 and Windows amd64/arm64. Verification-job artifacts expire; tagged releases use GitHub Releases described below.
 
 On Windows (no cgo, so the mobile `bindings/c` package is left out), as a non-elevated user:
 
@@ -198,18 +198,19 @@ Assets: `manifest.json`, plus each pair below:
 - `manifest-linux-amd64.json`, `noli-mesh-linux-amd64.tar.gz`
 - `manifest-linux-arm64.json`, `noli-mesh-linux-arm64.tar.gz`
 - `manifest-windows-amd64.json`, `noli-mesh-windows-amd64.tar.gz`
+- `manifest-windows-arm64.json`, `noli-mesh-windows-arm64.tar.gz` (from 0.2.1)
 - `manifest-ios.json`, `noli-mesh-ios.tar.gz`
 - `manifest-android.json`, `noli-mesh-android.tar.gz`
 
-`manifest.json` has exactly `schema_version: 1`, `version`, `tag`, `source_commit`, `contracts` (`desktop_ipc: 4`, `mesh_wire: 1`, `state: 2`, `mobile_c_abi: 2`; 0.2.0-rc.9 and earlier published `mobile_c_abi: 1`, 0.2.0-rc.2 to rc.7 `desktop_ipc: 3`, 0.2.0-rc.1 `desktop_ipc: 2`, 0.1.0 `desktop_ipc: 1`, `state: 1`) and `artifacts` containing all seven target manifests. The manifest schema and asset names are unchanged.
+`manifest.json` has exactly `schema_version: 1`, `version`, `tag`, `source_commit`, `contracts` (`desktop_ipc: 4`, `mesh_wire: 1`, `state: 2`, `mobile_c_abi: 2`; 0.2.0-rc.9 and earlier published `mobile_c_abi: 1`, 0.2.0-rc.2 to rc.7 `desktop_ipc: 3`, 0.2.0-rc.1 `desktop_ipc: 2`, 0.1.0 `desktop_ipc: 1`, `state: 1`) and `artifacts` containing every target's manifest. The manifest schema and asset names are unchanged.
 
 ### Desktop helpers
 
-Each desktop target records archive/executable SHA-256 and size, SBOM hash, notice inventory, actual Go/native compiler evidence and build flags. Desktop target contracts keep `mobile_c_abi: null`: desktop archives contain no mobile library. Each archive contains `noli-mesh` (`noli-mesh.exe` for windows-amd64; mode 0755), the extracted source `LICENSE`, actual linked-module and Go toolchain texts under `notices/`, and `sbom.spdx.json` (SPDX 2.3). The SBOM records linked module versions and authenticated Go `h1` evidence, not fabricated archive checksums or guessed SPDX license identifiers. Archive metadata and SBOM timestamps are normalized; byte-for-byte source rebuilds still require equivalent Go/C toolchains, target options and compression implementation. Desktop helpers declare no mobile ABI.
+Each desktop target records archive/executable SHA-256 and size, SBOM hash, notice inventory, actual Go/native compiler evidence and build flags. Desktop target contracts keep `mobile_c_abi: null`: desktop archives contain no mobile library. Each archive contains `noli-mesh` (`noli-mesh.exe` for the Windows targets; mode 0755), the extracted source `LICENSE`, actual linked-module and Go toolchain texts under `notices/`, and `sbom.spdx.json` (SPDX 2.3). The SBOM records linked module versions and authenticated Go `h1` evidence, not fabricated archive checksums or guessed SPDX license identifiers. Archive metadata and SBOM timestamps are normalized; byte-for-byte source rebuilds still require equivalent Go/C toolchains, target options and compression implementation. Desktop helpers declare no mobile ABI.
 
 **Minimum macOS: darwin-amd64 12.0, darwin-arm64 13.0.** Each is the oldest macOS the target's Go toolchain supports. `MACOS_MINIMUM` in `scripts/release/build.py` is the only declaration. The build passes it to clang as `MACOSX_DEPLOYMENT_TARGET` and publishes it as the darwin manifest's `minimum`. The builder, the publisher and the registry smoke all check that the executable's Mach-O `LC_BUILD_VERSION` names that version, for the right architecture. Linux manifests have no `minimum`. Hosted Intel verification runs on macos-15-intel; it validates the declared minimum in the executable, not by running macOS 12.
 
-**Minimum Windows: windows-amd64 10.0, that is Windows 10 or Windows Server 2016.** Go 1.21 and later require it, and the helper calls no newer Windows API without a fallback. `WINDOWS_MINIMUM` in `scripts/release/build.py` is the only declaration, published as the Windows manifest's `minimum`. Go 1.27 writes 10.0 as the PE subsystem (and operating system) version, which the loader enforces; the builder, the publisher and the registry smoke check that header, the PE32+ AMD64 console executable kind and the archive name `noli-mesh.exe`. Because the build cross-compiles, it checks the stamped version in the bytes instead of running `--version`; the release smoke runs it on windows-2022.
+**Minimum Windows: windows-amd64 and windows-arm64 10.0, that is Windows 10 or Windows Server 2016.** Go 1.21 and later require it, and the helper calls no newer Windows API without a fallback. `WINDOWS_MINIMUM` in `scripts/release/build.py` is the only declaration, published as each Windows manifest's `minimum`. Go 1.27 writes 10.0 as the PE subsystem (and operating system) version, which the loader enforces; the builder, the publisher and the registry smoke check that header, the PE32+ console executable kind for the target's machine and the archive name `noli-mesh.exe`. Because the build cross-compiles, it checks the stamped version in the bytes instead of running `--version`; the release smoke runs it on windows-2022 and windows-11-arm.
 
 Noli builds should lock **exact version, source commit, target, trusted archive/executable hashes and required contract versions** before staging. Reject mismatches, corruption and missing files; do not select `latest`, a different version or an implicit source fallback. Stage the notices/SBOM with the helper. Only verified cached bytes are suitable for offline reuse. The consumer owns the trusted pins; the release manifest alone is not an independent trust root.
 

@@ -34,7 +34,7 @@ def pe(goarch="amd64", minimum="10.0", system=None, magic=0x20B, subsystem=3, ch
     struct.pack_into("<HH", optional, 40, system_major, system_minor)
     struct.pack_into("<HH", optional, 48, major, minor)
     struct.pack_into("<H", optional, 68, subsystem)
-    coff = struct.pack("<HHIIIHH", build.PE_MACHINE.get(goarch, 0xAA64), 0, 0, 0, 0, len(optional), characteristics)
+    coff = struct.pack("<HHIIIHH", build.PE_MACHINE[goarch], 0, 0, 0, 0, len(optional), characteristics)
     dos = bytearray(64)
     dos[:2] = b"MZ"
     struct.pack_into("<I", dos, 0x3C, 64)
@@ -114,21 +114,26 @@ class MacOSMinimumTest(unittest.TestCase):
 
 class WindowsHelperTest(unittest.TestCase):
     def test_windows_helper_is_an_exe_built_on_linux_without_cgo(self):
-        self.assertEqual(build.TARGETS["windows-amd64"], ("windows", "amd64"))
-        self.assertEqual(build.CROSS_HOSTS["windows-amd64"], ("linux", "amd64"))
-        self.assertEqual(build.executable_name("windows-amd64"), "noli-mesh.exe")
+        for goarch in ("amd64", "arm64"):
+            target = "windows-" + goarch
+            with self.subTest(target=target):
+                self.assertEqual(build.TARGETS[target], ("windows", goarch))
+                self.assertEqual(build.CROSS_HOSTS[target], ("linux", "amd64"))
+                self.assertEqual(build.executable_name(target), "noli-mesh.exe")
+                self.assertEqual(build.WINDOWS_MINIMUM[target], "10.0")
         self.assertEqual(build.executable_name("linux-amd64"), "noli-mesh")
         self.assertEqual(build.TARGETS["linux-arm64"], ("linux", "arm64"))
         self.assertNotIn("linux-arm64", build.CROSS_HOSTS)
         self.assertEqual(build.executable_name("linux-arm64"), "noli-mesh")
-        self.assertEqual(build.WINDOWS_MINIMUM["windows-amd64"], "10.0")
 
     def test_minimum_is_read_from_the_pe_header(self):
         self.assertEqual(build.windows_executable_minimum(pe(), "amd64"), "10.0")
         self.assertEqual(build.windows_executable_minimum(pe(minimum="6.1"), "amd64"), "6.1")
+        self.assertEqual(build.windows_executable_minimum(pe(goarch="arm64"), "arm64"), "10.0")
 
     def test_other_machines_formats_and_kinds_are_not_windows_helpers(self):
         self.assertIsNone(build.windows_executable_minimum(pe(goarch="arm64"), "amd64"))
+        self.assertIsNone(build.windows_executable_minimum(pe(goarch="amd64"), "arm64"))
         self.assertIsNone(build.windows_executable_minimum(pe(magic=0x10B), "amd64"), "PE32 is 32-bit")
         self.assertIsNone(build.windows_executable_minimum(pe(subsystem=2), "amd64"), "a GUI executable")
         self.assertIsNone(build.windows_executable_minimum(pe(characteristics=0x2022), "amd64"), "a DLL")
@@ -140,6 +145,9 @@ class WindowsHelperTest(unittest.TestCase):
 
     def test_publisher_accepts_only_the_declared_minimum_and_exe_name(self):
         publish.validate_archive(*candidate("windows-amd64", pe(), "10.0"))
+        publish.validate_archive(*candidate("windows-arm64", pe(goarch="arm64"), "10.0"))
+        with self.assertRaisesRegex(publish.PublishError, "minimum Windows"):
+            publish.validate_archive(*candidate("windows-arm64", pe(), "10.0"))
         with self.assertRaisesRegex(publish.PublishError, "minimum Windows"):
             publish.validate_archive(*candidate("windows-amd64", pe(minimum="6.1", system="6.1"), "10.0"))
         with self.assertRaisesRegex(publish.PublishError, "minimum Windows"):
@@ -177,6 +185,7 @@ class PublisherTargetsTest(unittest.TestCase):
         self.assertIn("darwin-amd64", publish.RELEASE_DESCRIPTION)
         self.assertIn("darwin-amd64 12.0", publish.RELEASE_DESCRIPTION)
         self.assertIn("windows-amd64 10.0", publish.RELEASE_DESCRIPTION)
+        self.assertIn("windows-arm64 10.0", publish.RELEASE_DESCRIPTION)
 
 
 if __name__ == "__main__":

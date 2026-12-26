@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Adds the `windows-arm64` desktop helper, for Windows on ARM. The code, the contracts and the other targets are the same as in 0.2.0.
+
 ## 0.2.0
 
 The first release since 0.1.0, with the same code as 0.2.0-rc.10. The release candidates below describe each change in full.

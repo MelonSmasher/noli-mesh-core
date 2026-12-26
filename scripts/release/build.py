@@ -22,12 +22,13 @@ import mobile
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = {"darwin-arm64": ("darwin", "arm64"), "darwin-amd64": ("darwin", "amd64"), "linux-amd64": ("linux", "amd64"),
-           "linux-arm64": ("linux", "arm64"), "windows-amd64": ("windows", "amd64")}
-# Targets built on another host, as (GOHOSTOS, GOHOSTARCH). The Windows helper is
-# pure Go (cgo off), so it cross-compiles with the release Go 1.27 image on Linux.
-# The build can't run it; it checks the embedded version and the PE header
-# instead, and the registry smoke runs the published helper on the Windows runner.
-CROSS_HOSTS = {"windows-amd64": ("linux", "amd64")}
+           "linux-arm64": ("linux", "arm64"), "windows-amd64": ("windows", "amd64"),
+           "windows-arm64": ("windows", "arm64")}
+# Targets built on another host, as (GOHOSTOS, GOHOSTARCH). The Windows helpers are
+# pure Go (cgo off), so they cross-compile with the release Go 1.27 image on Linux.
+# The build can't run them; it checks the embedded version and the PE header
+# instead, and the registry smoke runs each published helper on its own Windows runner.
+CROSS_HOSTS = {"windows-amd64": ("linux", "amd64"), "windows-arm64": ("linux", "amd64")}
 # Minimum macOS of each darwin helper: the oldest release its Go toolchain supports.
 # cgo links with clang, whose default is the build host's own macOS,
 # so the build sets MACOSX_DEPLOYMENT_TARGET and the build,
@@ -47,9 +48,10 @@ PLATFORM_MACOS = 1
 # Windows Server 2016 (go.dev/wiki/MinimumRequirements), the helper calls no newer
 # API without a fallback, and Go 1.27 writes 10.0 as the PE subsystem version the
 # loader enforces. The build, publisher and smoke re-read it from the header, and
-# the release smoke runs on GitHub-hosted Windows Server 2022.
-WINDOWS_MINIMUM = {"windows-amd64": "10.0"}
-PE_MACHINE = {"amd64": 0x8664}
+# the release smoke runs on GitHub-hosted Windows Server 2022 (amd64) and
+# Windows 11 (arm64).
+WINDOWS_MINIMUM = {"windows-amd64": "10.0", "windows-arm64": "10.0"}
+PE_MACHINE = {"amd64": 0x8664, "arm64": 0xAA64}
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z')
 NOTICE = re.compile(r"^(licen[cs]e|copying|copyright|notice|authors)([._-].*)?$", re.I)
 # desktop_ipc 4 and state 2 (0.2.0): the status_wait and set_role ops, dial's
