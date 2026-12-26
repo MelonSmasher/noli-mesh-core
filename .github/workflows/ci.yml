@@ -30,6 +30,8 @@ jobs:
             go: 1.26.9
           - runner: windows-2022
             go: 1.27.1
+          - runner: windows-11-arm
+            go: 1.27.1
     runs-on: ${{ matrix.runner == 'macos-15' && github.actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.APPLE_SILICON_RUNNER && fromJSON(vars.APPLE_SILICON_RUNNER) || matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
