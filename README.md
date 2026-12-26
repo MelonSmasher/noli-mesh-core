@@ -8,7 +8,7 @@ Public source and releases: [MelonSmasher/noli-mesh-core](https://github.com/Mel
 
 - `mesh/`: identity, pinned TLS 1.3, pairing, directional grants, persisted state/reset recovery, connection registries, userspace tsnet lifecycle and authenticated dialing.
 - `internal/desktop/`: private control IPC (Unix sockets; current-user named pipes on Windows), Rust RPC ingress adapter, environment isolation and owner-stdin/signal supervision.
-- `internal/sshhost/`: desktop SSH handshake, sessions, PTY, SFTP and constrained forwarding, on Unix. Not in the production `mesh` import graph.
+- `internal/sshhost/`: desktop SSH handshake, sessions, terminals, SFTP and constrained forwarding, on Unix and Windows. Not in the production `mesh` import graph.
 - `internal/winsec/`: Windows SIDs, owner-only security descriptors, handle-based owner/DACL checks, identification-only opens and handle-based deletion for the helper's state and pipes.
 - `cmd/noli-mesh/`: desktop/headless executable. CLI and control JSON retain Noli's existing contract.
 - `bindings/c/`: the mobile C ABI (`noli_mesh.h`, contract `mobile_c_abi` 2) over a controller-only node with protected state, built as an iOS c-archive and an Android c-shared library.
@@ -30,7 +30,15 @@ Desktop IPC `status_wait` (`{"op":"status_wait","after_seq":N,"timeout_ms":T}`) 
 
 The SSH client API (`DialSSH`, `SSHInfo`) and the SSH metadata endpoint are desktop-only. iOS and Android builds omit them, so `golang.org/x/crypto/ssh` is not in the mobile library.
 
-The Windows helper has no SSH execution (no ConPTY session host). After the incoming-grant check, its `/v1/ssh` and `/v1/ssh-info` routes answer `501 Not Implemented`, and a controller's `DialSSH`/`SSHInfo` return `ErrSSHUnsupported`. A Windows helper can still dial SSH to a Unix server.
+A Windows helper serves SSH from 0.2.1, with the same built-in server as on Unix: Windows' OpenSSH Server is neither needed nor used. Helpers before it answer both SSH routes `501 Not Implemented` after the incoming-grant check, and a controller's `DialSSH`/`SSHInfo` then return `ErrSSHUnsupported`. No contract changed, so older controllers reach a newer Windows helper as they are. What differs from Unix:
+
+- **Shell.** Commands run as `cmd.exe /d /s /c "<command>"` with the command string untouched, and a session without a command is a plain `cmd.exe`. That is the shell Windows' own SSH server uses, so it is what `scp` and editors' remote support write their commands for, and every Windows has it. An administrator's `DefaultShell` and `DefaultShellCommandOption` in `HKLM\SOFTWARE\OpenSSH`, the settings Windows documents for SSH, choose another shell; it gets the command as one argument after `-c`. `/d` skips cmd's AutoRun, whose output would corrupt a file copy.
+- **Terminal.** A PTY is a pseudo console (ConPTY), always UTF-8 on the wire. Windows 10 before 1809 and Server 2016 have none: they refuse the PTY request and still run commands. Terminal modes have no equivalent and are ignored, and closing stdin doesn't end a terminal session. Without a terminal, stdin, stdout and stderr are three pipes, and cmd's own commands write in the system's OEM code page.
+- **Processes.** Every process of a session is in a job object from its creation, with no breakaway, and ends when the session's first process exits, the session closes, the grant goes or the helper dies. A detached daemon survives its session on Unix; here nothing does, except what another service starts on the session's behalf (a scheduled task, WMI).
+- **Identity.** Sessions run with the helper's own token, which is never elevated, in the user's profile folder. Their environment is built from the registry as at sign-in (`CreateEnvironmentBlock`), not from the helper's, plus the few names a client may set on any platform.
+- **SFTP** is the same in-process server. It takes a drive's path as `/C:/x`, `C:/x` or `C:\x`; `/` is the root of the drive the helper runs on.
+- **Signals.** `TERM`, `KILL`, `HUP` and `QUIT` end the session and are reported as its exit signal. Others are refused; in a terminal Ctrl+C works as input.
+- **Forwarding** is loopback TCP only. Unix sockets are refused.
 
 The embedded node's LocalAPI client sends no credentials (`OmitAuth`). tsnet's in-memory LocalAPI needs none, and a client that sends them forks `lsof` on macOS for every request, which hung `Logout` and shutdown when a child stalled before exec under load. `TestEmbeddedLocalAPIStartsNoProcesses` fails if start, status, WhoIs or logout starts `lsof`.
 
@@ -115,7 +123,7 @@ go build -o /tmp/noli-mesh ./cmd/noli-mesh
 /tmp/noli-mesh --version
 ```
 
-Run tests as an unprivileged user with OpenSSH and SFTP clients installed. SSH execution intentionally refuses root. CI checks macOS arm64, macOS x86_64, Linux amd64/arm64 and Windows amd64. Verification-job artifacts expire; tagged releases use GitHub Releases described below.
+Run tests as an unprivileged user with OpenSSH and SFTP clients installed. SSH execution intentionally refuses root, and on Windows an elevated process. CI checks macOS arm64, macOS x86_64, Linux amd64/arm64 and Windows amd64/arm64. Verification-job artifacts expire; tagged releases use GitHub Releases described below.
 
 On Windows (no cgo, so the mobile `bindings/c` package is left out), as a non-elevated user:
 
@@ -127,7 +135,7 @@ go build -o noli-mesh.exe ./cmd/noli-mesh
 python scripts/release/smoke.py --local noli-mesh.exe
 ```
 
-The `mesh` suite drives nodes through a Unix-socket control harness, so on Windows only its platform tests run (private state, the store lock, the SSH routes); the named-pipe IPC tests are in `internal/desktop`.
+On Windows the `mesh` suite runs its platform tests (private state, the store lock) and its SSH tests, which reach a real session host over real pairing and TLS, with a Go client and with Windows' own `ssh.exe`, `sftp.exe` and `scp.exe`. The rest of the suite is Unix-only, and the named-pipe IPC tests are in `internal/desktop`. In an elevated process, as on hosted runners, the SSH tests run in a second process with a standard user's token (`TestStandardUserSSH`), because sessions refuse to run elevated.
 
 The darwin-amd64 helper builds with Go 1.26.9, not Go 1.27, because Go 1.27 requires macOS 13 and Intel Macs such as the 2015 MacBook Pro cannot run anything later than macOS 12. `GO_FLOOR` in `scripts/release/build.py` pins that toolchain; Actions setup-go installs it on the Intel runner. `go.mod` keeps `go 1.27.1` for every other build. For the floor build, `build.py modfile darwin-amd64` writes `build/go-floor/go.mod`: the same requirements and `go.sum`, with only the `go` line lowered. Tailscale v1.102.5 itself requires only Go 1.26.6. To run the Intel verification suite (the hosted runner is macos-15-intel, not a macOS 12 qualification host):
 
@@ -198,18 +206,19 @@ Assets: `manifest.json`, plus each pair below:
 - `manifest-linux-amd64.json`, `noli-mesh-linux-amd64.tar.gz`
 - `manifest-linux-arm64.json`, `noli-mesh-linux-arm64.tar.gz`
 - `manifest-windows-amd64.json`, `noli-mesh-windows-amd64.tar.gz`
+- `manifest-windows-arm64.json`, `noli-mesh-windows-arm64.tar.gz` (from 0.2.1)
 - `manifest-ios.json`, `noli-mesh-ios.tar.gz`
 - `manifest-android.json`, `noli-mesh-android.tar.gz`
 
-`manifest.json` has exactly `schema_version: 1`, `version`, `tag`, `source_commit`, `contracts` (`desktop_ipc: 4`, `mesh_wire: 1`, `state: 2`, `mobile_c_abi: 2`; 0.2.0-rc.9 and earlier published `mobile_c_abi: 1`, 0.2.0-rc.2 to rc.7 `desktop_ipc: 3`, 0.2.0-rc.1 `desktop_ipc: 2`, 0.1.0 `desktop_ipc: 1`, `state: 1`) and `artifacts` containing all seven target manifests. The manifest schema and asset names are unchanged.
+`manifest.json` has exactly `schema_version: 1`, `version`, `tag`, `source_commit`, `contracts` (`desktop_ipc: 4`, `mesh_wire: 1`, `state: 2`, `mobile_c_abi: 2`; 0.2.0-rc.9 and earlier published `mobile_c_abi: 1`, 0.2.0-rc.2 to rc.7 `desktop_ipc: 3`, 0.2.0-rc.1 `desktop_ipc: 2`, 0.1.0 `desktop_ipc: 1`, `state: 1`) and `artifacts` containing every target's manifest. The manifest schema and asset names are unchanged.
 
 ### Desktop helpers
 
-Each desktop target records archive/executable SHA-256 and size, SBOM hash, notice inventory, actual Go/native compiler evidence and build flags. Desktop target contracts keep `mobile_c_abi: null`: desktop archives contain no mobile library. Each archive contains `noli-mesh` (`noli-mesh.exe` for windows-amd64; mode 0755), the extracted source `LICENSE`, actual linked-module and Go toolchain texts under `notices/`, and `sbom.spdx.json` (SPDX 2.3). The SBOM records linked module versions and authenticated Go `h1` evidence, not fabricated archive checksums or guessed SPDX license identifiers. Archive metadata and SBOM timestamps are normalized; byte-for-byte source rebuilds still require equivalent Go/C toolchains, target options and compression implementation. Desktop helpers declare no mobile ABI.
+Each desktop target records archive/executable SHA-256 and size, SBOM hash, notice inventory, actual Go/native compiler evidence and build flags. Desktop target contracts keep `mobile_c_abi: null`: desktop archives contain no mobile library. Each archive contains `noli-mesh` (`noli-mesh.exe` for the Windows targets; mode 0755), the extracted source `LICENSE`, actual linked-module and Go toolchain texts under `notices/`, and `sbom.spdx.json` (SPDX 2.3). The SBOM records linked module versions and authenticated Go `h1` evidence, not fabricated archive checksums or guessed SPDX license identifiers. Archive metadata and SBOM timestamps are normalized; byte-for-byte source rebuilds still require equivalent Go/C toolchains, target options and compression implementation. Desktop helpers declare no mobile ABI.
 
 **Minimum macOS: darwin-amd64 12.0, darwin-arm64 13.0.** Each is the oldest macOS the target's Go toolchain supports. `MACOS_MINIMUM` in `scripts/release/build.py` is the only declaration. The build passes it to clang as `MACOSX_DEPLOYMENT_TARGET` and publishes it as the darwin manifest's `minimum`. The builder, the publisher and the registry smoke all check that the executable's Mach-O `LC_BUILD_VERSION` names that version, for the right architecture. Linux manifests have no `minimum`. Hosted Intel verification runs on macos-15-intel; it validates the declared minimum in the executable, not by running macOS 12.
 
-**Minimum Windows: windows-amd64 10.0, that is Windows 10 or Windows Server 2016.** Go 1.21 and later require it, and the helper calls no newer Windows API without a fallback. `WINDOWS_MINIMUM` in `scripts/release/build.py` is the only declaration, published as the Windows manifest's `minimum`. Go 1.27 writes 10.0 as the PE subsystem (and operating system) version, which the loader enforces; the builder, the publisher and the registry smoke check that header, the PE32+ AMD64 console executable kind and the archive name `noli-mesh.exe`. Because the build cross-compiles, it checks the stamped version in the bytes instead of running `--version`; the release smoke runs it on windows-2022.
+**Minimum Windows: windows-amd64 and windows-arm64 10.0, that is Windows 10 or Windows Server 2016.** Go 1.21 and later require it, and the helper calls no newer Windows API without a fallback. `WINDOWS_MINIMUM` in `scripts/release/build.py` is the only declaration, published as each Windows manifest's `minimum`. Go 1.27 writes 10.0 as the PE subsystem (and operating system) version, which the loader enforces; the builder, the publisher and the registry smoke check that header, the PE32+ console executable kind for the target's machine and the archive name `noli-mesh.exe`. Because the build cross-compiles, it checks the stamped version in the bytes instead of running `--version`; the release smoke runs it on windows-2022 and windows-11-arm.
 
 Noli builds should lock **exact version, source commit, target, trusted archive/executable hashes and required contract versions** before staging. Reject mismatches, corruption and missing files; do not select `latest`, a different version or an implicit source fallback. Stage the notices/SBOM with the helper. Only verified cached bytes are suitable for offline reuse. The consumer owns the trusted pins; the release manifest alone is not an independent trust root.
 

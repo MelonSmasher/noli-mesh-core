@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+- Adds the `windows-arm64` desktop helper, for Windows on ARM.
+- A Windows helper now serves SSH: terminals (through ConPTY), commands, SFTP and loopback TCP forwarding, under the same grants and roles as on Unix. It uses the helper's built-in server; Windows' OpenSSH Server isn't needed. The README lists what differs from Unix.
+  - Windows 10 before 1809 and Server 2016 have no ConPTY: they refuse terminals and run commands.
+  - A paired machine still running 0.2.0 on Windows keeps answering `501`, which controllers report as `ErrSSHUnsupported`.
+- Contracts are unchanged from 0.2.0, and so is SSH on macOS and Linux.
+
 ## 0.2.0
 
 The first release since 0.1.0, with the same code as 0.2.0-rc.10. The release candidates below describe each change in full.

@@ -1,5 +1,3 @@
-//go:build unix
-
 package sshhost
 
 import (
@@ -7,7 +5,6 @@ import (
 	"crypto"
 	"errors"
 	"net"
-	"os"
 	"sync"
 	"time"
 
@@ -51,7 +48,7 @@ func (h *Host) ReserveSSH() (release func(), ok bool) {
 // identity key stays within the native Go host and is used only as its SSH key.
 func (h *Host) ServeSSH(parent context.Context, conn net.Conn, key crypto.PrivateKey) {
 	defer conn.Close()
-	if os.Geteuid() == 0 || parent.Err() != nil {
+	if privilegedProcess() || parent.Err() != nil {
 		return
 	}
 	signer, err := ssh.NewSignerFromKey(key)

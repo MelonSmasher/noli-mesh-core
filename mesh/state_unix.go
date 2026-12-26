@@ -10,6 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// privilegedProcess: a root helper never executes SSH sessions.
+func privilegedProcess() bool { return os.Geteuid() == 0 }
+
 func privateDir(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return errors.New("cannot create private directory")
