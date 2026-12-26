@@ -5,6 +5,7 @@ package mesh
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,32 @@ const pinnedTailscale = "v1.102.5"
 
 type routeReport struct{ ifName, gateway string }
 
+// appInterfaces makes the test binary's one interface getter read the app's report.
+var appInterfaces atomic.Bool
+
+// netmon keeps its getter in a plain global, which a closed node's last goroutine
+// may still have read, so registering one per test is a data race. Register once,
+// before any node runs, and switch it; off, it reads what netmon would without it.
+func init() {
+	if platform.hostInterfaces {
+		return
+	}
+	netmon.RegisterInterfaceGetter(func() ([]netmon.Interface, error) {
+		if appInterfaces.Load() {
+			return reportedInterfaces()
+		}
+		list, err := net.Interfaces()
+		if err != nil {
+			return nil, err
+		}
+		interfaces := make([]netmon.Interface, len(list))
+		for i := range list {
+			interfaces[i].Interface = &list[i]
+		}
+		return interfaces, nil
+	})
+}
+
 // useAppInterfaces makes this process behave like Android: netmon reads the
 // app-reported interfaces, and default-route reports are recorded.
 func useAppInterfaces(t *testing.T) *[]routeReport {
@@ -39,13 +66,11 @@ func useAppInterfaces(t *testing.T) *[]routeReport {
 		*routes = append(*routes, routeReport{ifName, gateway})
 		mu.Unlock()
 	}}
-	netmon.RegisterInterfaceGetter(reportedInterfaces)
+	appInterfaces.Store(true)
 	resetReported()
 	t.Cleanup(func() {
 		platform = saved
-		if !saved.hostInterfaces {
-			netmon.RegisterInterfaceGetter(nil)
-		}
+		appInterfaces.Store(false)
 		resetReported()
 	})
 	return routes
