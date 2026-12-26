@@ -35,6 +35,11 @@ func TestStandardUserSSH(t *testing.T) {
 	winsectest.RunAsStandardUser(t, "^TestSSH", standardUserRun)
 }
 
+// sshHomeFolder is where Windows' OpenSSH finds "~".
+func sshHomeFolder() (string, error) {
+	return windows.GetCurrentProcessToken().GetUserProfileDirectory()
+}
+
 func sshTestSession(t *testing.T, client *ssh.Client) *ssh.Session {
 	t.Helper()
 	session, err := client.NewSession()
@@ -399,8 +404,9 @@ func TestSSHUnixSocketForwardingIsRefused(t *testing.T) {
 	}
 }
 
-// Windows' own OpenSSH clients, through a config file as Noli writes one: they
-// start the quoted ProxyCommand themselves, without a shell.
+// Windows' own OpenSSH clients, through a configuration laid out as Noli writes
+// its own (apps/server/src/mesh/MeshSsh.ts): an Include from "~" with a wildcard,
+// a quoted ProxyCommand they start without a shell, and options 8.1 doesn't know.
 func TestSSHOpenSSHClients(t *testing.T) {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -409,27 +415,78 @@ func TestSSHOpenSSHClients(t *testing.T) {
 	a, b := sshTestNodes(t)
 	var info SSHInfo
 	mustControl(t, a, controlRequest{Op: "ssh_info", InstanceID: b.Node.id}, &info)
-	dir := privateTemp(t)
-	known, config := filepath.Join(dir, "known_hosts"), filepath.Join(dir, "config")
-	if err := os.WriteFile(known, []byte("noli-smoke "+info.HostKey+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config, []byte(strings.Join([]string{
-		"Host noli-smoke",
-		"    User noli",
-		`    ProxyCommand "` + binary + `" -test.run=TestSSHProxyChild`,
-		"    HostKeyAlias noli-smoke",
-		"    StrictHostKeyChecking yes",
-		`    UserKnownHostsFile "` + filepath.ToSlash(known) + `"`,
-		"    BatchMode yes",
-		"    ConnectTimeout 20",
-		"",
-	}, "\n")), 0600); err != nil {
+	// In the home folder, for the paths from "~"; never in the user's own .ssh.
+	home, err := sshHomeFolder()
+	if err != nil {
 		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(home, "noli-mesh-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	tilde := "~/" + filepath.Base(dir)
+	config, managed := filepath.Join(dir, "config"), filepath.Join(dir, "one-home")
+	if err := privateDir(managed); err != nil {
+		t.Fatal(err)
+	}
+	for path, lines := range map[string][]string{
+		config: {
+			"Host noli-*",
+			`    Include "` + tilde + `/*/hosts.conf"`,
+			"Host *",
+			"  StrictHostKeyChecking no",
+			"  RemoteCommand not-this",
+			"  User not-this",
+		},
+		filepath.Join(managed, "known_hosts"): {"noli-0123 " + info.HostKey},
+		filepath.Join(managed, "hosts.conf"): {
+			"Host noli-smoke",
+			"    IgnoreUnknown *",
+			"    HostName noli-0123",
+			"    User noli",
+			"    Port 22",
+			`    ProxyCommand "` + binary + `" "-test.run=TestSSHProxyChild"`,
+			"    ProxyJump none",
+			"    HostKeyAlias noli-0123",
+			"    HostKeyAlgorithms ssh-ed25519",
+			"    StrictHostKeyChecking yes",
+			`    UserKnownHostsFile "` + tilde + `/one-home/known_hosts"`,
+			"    GlobalKnownHostsFile /dev/null",
+			"    KnownHostsCommand none",
+			"    VerifyHostKeyDNS no",
+			"    CheckHostIP no",
+			"    UpdateHostKeys no",
+			"    CanonicalizeHostname no",
+			"    BatchMode yes",
+			"    PreferredAuthentications none",
+			"    PubkeyAuthentication no",
+			"    PasswordAuthentication no",
+			"    KbdInteractiveAuthentication no",
+			"    GSSAPIAuthentication no",
+			"    HostbasedAuthentication no",
+			"    IdentityAgent none",
+			"    IdentityFile none",
+			"    IdentitiesOnly yes",
+			"    ForwardAgent no",
+			"    ForwardX11 no",
+			"    PermitLocalCommand no",
+			"    LocalCommand none",
+			"    RemoteCommand none",
+			"    RequestTTY no",
+			"    ControlMaster no",
+			"    ControlPath none",
+			"    ControlPersist no",
+			"    ConnectTimeout 30",
+		},
+	} {
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	run := func(program, stdin string, args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
