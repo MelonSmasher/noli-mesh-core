@@ -16,6 +16,13 @@ import (
 // with a DACL that lets no other account in (SYSTEM and Administrators can take
 // any object anyway), checked through a handle that never follows a link.
 
+// privilegedProcess: an elevated helper never executes SSH sessions, nor one
+// that can't tell.
+func privilegedProcess() bool {
+	elevated, err := winsec.Elevated()
+	return err != nil || elevated
+}
+
 func privateDir(path string) error {
 	if err := winsec.PrivateDir(path); err != nil {
 		return errors.New("directory must be a real directory owned by and private to this user")
